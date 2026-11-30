@@ -1,0 +1,48 @@
+# The shared volume a closed-loop CARLA batch lives on.
+#
+# Every pod of a batch mounts it at the same path (/mnt/acs, Platform/pipelines/
+# carla_scenario.py BATCH_ROOT): autoware_carla_scenario records the batch's absolute
+# path in its manifest, and the tasks write each case's outcome and their own progress
+# into the batch directory while they run, as SLURM's nodes do on shared storage.
+#
+# EFS rather than Mountpoint for S3 (the cluster's other shared mount, from
+# Platform/infra/modules/storage): the tasks append, rename and lock inside the batch
+# directory, which Mountpoint does not support.
+#
+# Needs, as a prerequisite:
+#   * the EFS CSI driver addon (`aws-efs-csi-driver`);
+#   * an EFS filesystem reachable from the cluster's node subnets, with a security
+#     group allowing NFS (2049) from the nodes;
+#   * `fileSystemId` below set to it.
+# None of that is provisioned here; it is an addition to Platform/infra.
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: acs-efs-sc
+provisioner: efs.csi.aws.com
+parameters:
+  provisioningMode: efs-ap
+  # Replace with the batch filesystem's id.
+  fileSystemId: fs-REPLACE_ME
+  directoryPerms: "775"
+  # One access point per claim, owned by the task's user.
+  uid: "1000"
+  gid: "1000"
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: acs-batches
+  namespace: auto-e2e-development
+spec:
+  accessModes:
+    # Every task of a batch writes into the same directory at the same time.
+    - ReadWriteMany
+  storageClassName: acs-efs-sc
+  resources:
+    requests:
+      # EFS ignores the size; Kubernetes requires one.
+      storage: 1Ti

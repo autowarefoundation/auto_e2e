@@ -86,6 +86,10 @@ uv run scenario scenario=cut_in/left map=town10hd_opt \
     driver=autoe2e_nuplan driver.address=localhost:50051
 ```
 
+### A batch on the cluster
+
+Many cases at once run as a Flyte `map_task`, one pod per chunk with a CARLA and a GPU of its own — see [`Platform/HowToUseFlyte.md`](../../../Platform/HowToUseFlyte.md#5-closed-loop-batches-in-carla) and [`Platform/pipelines/carla_scenario.py`](../../../Platform/pipelines/carla_scenario.py). The task starts the policy exactly as above, in the same container as the scenario runner.
+
 Notes:
 
 - `checkpoint_path=MOCK` drives straight ahead without a model, to test the plumbing. `UNTRAINED` builds the release architecture with random weights.

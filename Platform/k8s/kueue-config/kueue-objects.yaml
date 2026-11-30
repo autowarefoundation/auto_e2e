@@ -44,6 +44,18 @@ spec:
       effect: NoSchedule
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: carla-scenario-flavor
+spec:
+  nodeLabels:
+    workload-type: carla-scenario
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+---
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: WorkloadPriorityClass
 metadata:
   name: research-low
@@ -235,3 +247,50 @@ metadata:
   namespace: auto-e2e-development
 spec:
   clusterQueue: gpu-overlay-queue
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: carla-scenario-queue
+spec:
+  # A batch's tasks arrive at once and each takes minutes; let the ones that fit run
+  # rather than holding the queue head.
+  queueingStrategy: BestEffortFIFO
+  namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+          - auto-e2e-development
+  resourceGroups:
+    - coveredResources:
+        - cpu
+        - memory
+        - ephemeral-storage
+      flavors:
+        - name: default-flavor
+          resources:
+            - name: cpu
+              nominalQuota: "128"
+            - name: memory
+              nominalQuota: 512Gi
+            - name: ephemeral-storage
+              nominalQuota: 2Ti
+    - coveredResources:
+        - nvidia.com/gpu
+      flavors:
+        - name: carla-scenario-flavor
+          resources:
+            - name: nvidia.com/gpu
+              nominalQuota: "16"
+  preemption:
+    withinClusterQueue: Never
+    reclaimWithinCohort: Never
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: carla-scenario
+  namespace: auto-e2e-development
+spec:
+  clusterQueue: carla-scenario-queue
