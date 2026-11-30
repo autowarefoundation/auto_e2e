@@ -13,8 +13,11 @@ loop has to rebuild exactly those tensors from whatever its simulator streams:
 * ``egomotion_history``: 64 rows of ``[speed, acceleration, yaw_rate,
   curvature]`` on a 10 Hz grid before ``t0``, by finite differences of the ego
   poses, with the dataset's curvature rule;
-* ``map_context`` / ``route_mask``: all zeros behind closed validity gates, so
-  the model runs on its camera-only track.
+* ``map_context`` / ``route_mask``: the HD map and the route the simulator
+  gives, drawn by the nuPlan training rasterizer
+  (:mod:`sim_observation.navigation`). A simulator that has no map leaves them
+  zero behind closed validity gates, and the model runs on its camera-only
+  track.
 
 Everything is anchored at ``t0``, the timestamp of the newest camera frame.
 
@@ -204,6 +207,38 @@ def egomotion_history(
 # -- assembly ---------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class NavigationInputs:
+    """The map and route rasters of one prediction, and their validity gates.
+
+    ``map_context`` is ``[14, H, W]`` and ``route_mask`` ``[2, H, W]`` on
+    :data:`~navigation.geometry.AUTOE2E_NAVIGATION_GEOMETRY`, as
+    :func:`sim_observation.navigation.map_context` and
+    :meth:`~sim_observation.navigation.RouteCorridor.route_mask` build them.
+
+    The default is the camera-only track the model is evaluated on where no map
+    reaches the driver: all zeros, with both gates closed.
+    """
+
+    map_context: np.ndarray | None = None
+    route_mask: np.ndarray | None = None
+    map_valid: bool = False
+    route_valid: bool = False
+
+
+def _raster(values: np.ndarray | None, channels: int) -> torch.Tensor:
+    """``[1, channels, H, W]`` from a raster, or zeros where there is none."""
+    height = AUTOE2E_NAVIGATION_GEOMETRY.height_px
+    width = AUTOE2E_NAVIGATION_GEOMETRY.width_px
+    if values is None:
+        return torch.zeros(1, channels, height, width)
+    if values.shape != (channels, height, width):
+        raise ValueError(
+            f"expected a {(channels, height, width)} raster, got {values.shape}"
+        )
+    return torch.from_numpy(np.ascontiguousarray(values, dtype=np.float32)).unsqueeze(0)
+
+
 @dataclass
 class AssembledInputs:
     """What the model is called with, and the speed the rollout starts from."""
@@ -262,12 +297,14 @@ class ObservationAssembler:
         local_to_rig_t0: np.ndarray,
         local_to_rig_history: list[np.ndarray],
         egomotion: np.ndarray,
+        navigation: NavigationInputs = NavigationInputs(),
     ) -> AssembledInputs:
         """The model inputs at ``t0``.
 
         ``local_to_rig_history`` holds the ego poses of the seven history rows,
         oldest first, and ``local_to_rig_t0`` the pose at ``t0``; ``egomotion``
-        is the ``(64, 4)`` history of :func:`egomotion_history`.
+        is the ``(64, 4)`` history of :func:`egomotion_history`; ``navigation``
+        the map and route rasters, zero behind closed gates by default.
         """
         views = range(len(self.cameras))
         visual_tiles = torch.stack(
@@ -301,8 +338,6 @@ class ObservationAssembler:
             self.policy,
         )
 
-        height = AUTOE2E_NAVIGATION_GEOMETRY.height_px
-        width = AUTOE2E_NAVIGATION_GEOMETRY.width_px
         model_inputs: dict[str, Any] = {
             "camera_tiles": visual_tiles.unsqueeze(0),
             "camera_projection_matrix": self.projection.unsqueeze(0),
@@ -310,10 +345,10 @@ class ObservationAssembler:
             "camera_history_projection_matrix": camera_history_projection.unsqueeze(0),
             "egomotion_history": adapted_egomotion,
             "visual_history": torch.zeros(1, 896),
-            "map_context": torch.zeros(1, MAP_CHANNEL_COUNT, height, width),
-            "route_mask": torch.zeros(1, ROUTE_CHANNEL_COUNT, height, width),
-            "map_valid": torch.zeros(1, dtype=torch.bool),
-            "route_valid": torch.zeros(1, dtype=torch.bool),
+            "map_context": _raster(navigation.map_context, MAP_CHANNEL_COUNT),
+            "route_mask": _raster(navigation.route_mask, ROUTE_CHANNEL_COUNT),
+            "map_valid": torch.tensor([navigation.map_valid]),
+            "route_valid": torch.tensor([navigation.route_valid]),
         }
         if front_camera_tile is not None:
             model_inputs["front_camera_tile"] = front_camera_tile.unsqueeze(0)

@@ -8,6 +8,10 @@ hands over a window of ``CONTEXT_FRAMES`` frames per camera and the ego pose
 history, and the parser checks that window, turns it into rows and interpolates
 the poses the shared assembler asks for.
 
+``map_context`` and ``route_mask`` come from the scene's HD map and the route
+AlpaSim sends, drawn as in nuPlan training (:mod:`.scene_map`). Without a map
+the model runs on its camera-only track (``map_valid = route_valid = False``).
+
 Everything is anchored at ``t0``, the timestamp of the newest camera frame; the
 driver reports the same ``t0`` back to AlpaSim with the prediction.
 """
@@ -26,6 +30,7 @@ from sim_observation.observation import (
     CURRENT_ROW,
     EGOMOTION_SPAN_US,
     FRAME_TIMESTAMP_TOLERANCE_US,
+    NavigationInputs,
     ObservationAssembler,
     egomotion_history,
     history_projections,
@@ -33,14 +38,18 @@ from sim_observation.observation import (
 )
 
 from .config import EgomotionRule, RigProfile
+from .scene_map import SceneMaps
 
 __all__ = [
     "CONTEXT_FRAMES",
+    "TRAVELLED_PATH_M",
     "AlpasimStreamParser",
     "ParsedObservation",
     "egomotion_from_poses",
     "history_projections",
     "pose_trajectory",
+    "route_in_local",
+    "travelled_path",
 ]
 
 # The shared tolerance, under the name this module has always used for it.
@@ -92,6 +101,44 @@ def egomotion_from_poses(
     return egomotion_history(pose_xy_yaw_at, t0_us, rule)
 
 
+def route_in_local(route: Any, trajectory: Trajectory) -> np.ndarray:
+    """``[N, 3]`` route waypoints in the local frame; AlpaSim's NaN padding dropped.
+
+    AlpaSim sends them in the rig frame at ``route.timestamp_us``.
+    """
+    raw = np.array([[p.x, p.y, p.z] for p in route.waypoints], dtype=np.float64).reshape(-1, 3)
+    waypoints: np.ndarray = raw[np.isfinite(raw).all(axis=1)]
+    time_range_us = trajectory.time_range_us
+    timestamp_us = min(max(int(route.timestamp_us), time_range_us.start), time_range_us.stop - 1)
+    local_from_rig = np.asarray(trajectory.interpolate_pose(timestamp_us).as_se3(), dtype=np.float64)
+    return waypoints @ local_from_rig[:3, :3].T + local_from_rig[:3, 3]
+
+
+TRAVELLED_PATH_M = 60.0
+"""How far behind the ego the route corridor reaches: the raster's rear extent."""
+
+
+def travelled_path(trajectory: Trajectory, t0_us: int) -> np.ndarray:
+    """``[N, 3]`` ego positions behind ``t0``, oldest first, about 4 m apart, up to 60 m back.
+
+    nuPlan training draws every roadblock of the route, including those behind
+    the ego, while AlpaSim's route starts at the ego; the ego's own past fills in
+    the part behind.
+    """
+    start_us = trajectory.time_range_us.start
+    points: list[np.ndarray] = []
+    travelled, time_us = 0.0, t0_us
+    previous = np.asarray(trajectory.interpolate_pose(t0_us).vec3, dtype=np.float64)
+    while time_us > start_us and travelled < TRAVELLED_PATH_M:
+        time_us = max(time_us - 200_000, start_us)
+        point = np.asarray(trajectory.interpolate_pose(time_us).vec3, dtype=np.float64)
+        travelled += float(np.linalg.norm(point[:2] - previous[:2]))
+        if not points or np.linalg.norm(point[:2] - points[-1][:2]) >= 4.0:
+            points.append(point)
+        previous = point
+    return np.array(points[::-1]).reshape(-1, 3)
+
+
 class AlpasimStreamParser:
     """Builds AutoE2E inputs from AlpaSim camera frames and ego poses."""
 
@@ -101,11 +148,13 @@ class AlpasimStreamParser:
         camera_slots: list[str],
         image_size: int,
         front_image_size: int,
+        scene_maps: SceneMaps,
     ) -> None:
         self.assembler = ObservationAssembler(
             profile, camera_slots, image_size, front_image_size
         )
         self.profile = profile
+        self.scene_maps = scene_maps
         self.cameras = self.assembler.cameras
         self.image_size = image_size
         self.front_image_size = front_image_size
@@ -189,10 +238,44 @@ class AlpasimStreamParser:
             local_to_rig_t0,
             local_to_rig_history,
             egomotion,
+            self._navigation(prediction_input, trajectory, pose_t0, t0_us),
         )
         return ParsedObservation(
             model_inputs=assembled.model_inputs,
             initial_speed_mps=assembled.initial_speed_mps,
             t0_us=t0_us,
             pose_local_to_rig_t0=pose_t0,
+        )
+
+    def _navigation(
+        self,
+        prediction_input: PredictionInput,
+        trajectory: Trajectory,
+        pose_t0: Pose,
+        t0_us: int,
+    ) -> NavigationInputs:
+        """The scene's map and the route AlpaSim sends, drawn as in training."""
+        scene_map = (
+            self.scene_maps.get(prediction_input.scene_id) if prediction_input.scene_id else None
+        )
+        if scene_map is None:
+            return NavigationInputs()
+        vec = np.asarray(pose_t0.vec3, dtype=np.float64)
+        reference_pose = (float(vec[0]), float(vec[1]), float(pose_t0.yaw()))
+        map_context, map_valid = scene_map.map_context(reference_pose)
+        # The destination channel does not depend on the route, as in training.
+        ahead = (
+            route_in_local(prediction_input.route, trajectory)
+            if prediction_input.route is not None
+            else np.empty((0, 3))
+        )
+        behind = travelled_path(trajectory, t0_us) if len(ahead) else np.empty((0, 3))
+        route_mask, route_valid = scene_map.route_mask(
+            np.vstack([behind, ahead]), reference_pose
+        )
+        return NavigationInputs(
+            map_context=map_context,
+            route_mask=route_mask,
+            map_valid=map_valid,
+            route_valid=route_valid,
         )
