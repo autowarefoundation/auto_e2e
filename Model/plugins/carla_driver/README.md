@@ -8,9 +8,11 @@ ACS hands its ego to a policy over AlpaSim's `egodriver` gRPC contract. [`carla-
 
 ```mermaid
 graph TD
-    ACS[ACS scenario runner + CARLA] -->|camera frames, ego poses| Policy[AutoE2EPolicy]
+    ACS[ACS scenario runner + CARLA] -->|camera frames, ego poses, route, map_dir| Policy[AutoE2EPolicy]
     Policy --> Builder[ObservationBuilder]
+    Policy --> Map[SceneMap<br/>Lanelet2 + ACS route]
     Builder -->|frames on the 500 ms grid, interpolated poses| Shared[sim_observation<br/>shared with the AlpaSim plugin]
+    Map -->|map context, route mask| Shared
     Shared -->|tiles, T8 history, projections, egomotion| Model[AutoE2E]
     Model -->|64 x acceleration, curvature| Rollout[integrate_controls_torch]
     Rollout -->|plan in the rig frame| ACS
@@ -24,13 +26,26 @@ graph TD
 - **`ObservationBuilder`** ([`observation.py`](./acs_autoe2e/observation.py)) builds the model inputs with [`sim_observation`](../../sim_observation), the input contract shared with the [AlpaSim plugin](../alpasim_driver/README.md), so the two simulators cannot drift apart from each other or from training.
   - ACS streams every rendered frame and every tick's ego pose, so the frames 500 ms apart are picked from the stream (within 50 ms, as in training).
   - The egomotion history is 64 rows on a 10 Hz grid, by finite differences of the poses.
-  - `map_context` and `route_mask` are zeros with closed validity gates, as under AlpaSim, so the model runs on its camera-only track.
+  - `map_context` and `route_mask` come from the scenario's Lanelet2 map and the route ACS sends, drawn by the same nuPlan rasterizer as the [AlpaSim plugin](../alpasim_driver/README.md) ([`scene_map.py`](./acs_autoe2e/scene_map.py)). A scenario that sends no map leaves them zero behind closed gates, and the model runs on its camera-only track.
 - **Rig** ([`rig.py`](./acs_autoe2e/rig.py)): ACS declares every camera it renders: intrinsics, resolution, and the optical frame in the rig frame (rear axle, x forward, y left, z up).
   - The projections are built from those declarations, so they describe the images CARLA actually rendered.
   - The dataset profile (`nuplan` by default, from the AlpaSim plugin's `configs/calibration`) contributes only the camera slots, the dataset policy and the curvature rule.
 - **F-theta cameras** ([`lens.py`](./acs_autoe2e/lens.py)): the Cosmos3 world model ([cosmos3-canvas](https://github.com/hakuturu583/cosmos3-canvas) through carla_canvas) generates NVIDIA's Hyperion cameras through F-theta lenses.
   - A dataset camera that is not declared as a pinhole is drawn as a virtual pinhole, at the dataset's mount, from the F-theta cameras that see it.
   - The model's projections are the virtual camera's, so they stay exact.
+
+## Map and route
+
+ACS writes a map set per town under its `driver.map_dir`, converted from the town's OpenDRIVE, and hands the policy the one its scenario drives. [`scene_map.py`](./acs_autoe2e/scene_map.py) reads that set's Lanelet2 file and draws it with the nuPlan training rasterizer, the same one the AlpaSim plugin draws its scene's map with:
+
+| Input | Built from |
+| :--- | :--- |
+| `map_context` `[1,14,450,300]` | The road lanelets as nuPlan's drivable-area roadblocks, their bounds and centrelines as the lane features, crosswalk lanelets as crosswalks, `stop_line` ways as stop lines, and the lanelets Autoware tags `turn_direction` as intersections. |
+| `route_mask` `[1,2,450,300]` | Channel 0: the lanelets under `SessionState.route_waypoints_in_rig`, with their same-carriageway neighbours, extended along a unique successor to the raster's 120 m and filled in behind the ego from its own travelled path. Channel 1: the route's last waypoint as the mission goal, which ACS rolls forward as the ego drives. |
+
+A scenario that sends no map, or one whose map cannot be read, leaves both zero with `map_valid = route_valid = False` — the camera-only track, which is what this driver did before.
+
+**The map is read in its `local` frame.** An ACS Lanelet2 file states its geometry twice: as WGS84 on every node, and as `local_x` / `local_y` tags. Only the tags are the frame the ego poses and the route are in — [autoware_carla_scenario#285](https://github.com/autowarefoundation/autoware_carla_scenario/issues/285) — and the WGS84 is a placeholder. Only Autoware's parser reads them, so the file is loaded as `lanelet2.io.load(path, projector, parser="autoware_osm_handler")`, which needs [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2) ≥ 1.4 (a plain wheel; no ROS, no Boost). Its routing graph then gives the topology.
 
 ## Driver presets
 
@@ -60,7 +75,7 @@ The policy runs in the AutoE2E environment (Python 3.12) and the scenario runner
 
 ```bash
 # 1. The policy, in the AutoE2E environment
-pip install carla-driver-interface
+pip install carla-driver-interface 'simple-lanelet2>=1.4'
 PYTHONPATH=Model/plugins/carla_driver carla-driver-interface serve \
     --policy acs_autoe2e.policy:AutoE2EPolicy \
     --policy-arg checkpoint_path=/path/to/checkpoint.pt --port 50051
@@ -82,6 +97,9 @@ Notes:
   - the egomotion, the projections and the plan.
 
 ## Status
+
+These runs are camera-only: they predate the map and route above, which have not been
+driven in a scenario yet.
 
 With the nuPlan Epoch 5 checkpoint, the ego leaves its lane within 2 s of the takeover on the `cut_in/left` scenario. The plan bends right, and the bend grows each step. It does this with CARLA's cameras and with Cosmos3's.
 

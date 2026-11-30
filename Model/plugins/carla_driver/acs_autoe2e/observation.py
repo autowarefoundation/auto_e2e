@@ -9,6 +9,11 @@ the frames 500 ms apart are picked out of that stream here, decoded (through a
 virtual view where a camera is drawn from F-theta frames) and cached, and the
 ego poses are interpolated at the times the shared assembler asks for.
 
+``map_context`` and ``route_mask`` come from the scenario's Lanelet2 map and the
+route ACS sends, drawn as in nuPlan training (:mod:`.scene_map`). A scenario that
+sends no map leaves the model on its camera-only track
+(``map_valid = route_valid = False``).
+
 Everything is anchored at ``t0``, the time of the newest camera frame.
 """
 
@@ -26,12 +31,14 @@ from reactive_training_contracts import (
     REACTIVE_BEVFORMER_HISTORY_FRAMES,
 )
 from scipy.spatial.transform import Rotation
+from sim_observation.navigation import travelled_path
 from sim_observation.observation import (
     CONTEXT_FRAMES,
     CURRENT_ROW,
     EGOMOTION_SPAN_US,
     FRAME_TIMESTAMP_TOLERANCE_US,
     HISTORY_SPAN_US,
+    NavigationInputs,
     ObservationAssembler,
     as_rgb,
     egomotion_history,
@@ -42,6 +49,7 @@ from sim_observation.observation import (
 from sim_observation.rig import EgomotionRule, RigProfile
 
 from .lens import VirtualView
+from .scene_map import SceneMap
 
 __all__ = [
     "CONTEXT_FRAMES",
@@ -54,6 +62,7 @@ __all__ = [
     "ObservationBuilder",
     "egomotion_from_trajectory",
     "pick_history_frames",
+    "route_in_local",
     "pose_from_matrix",
     "pose_matrix",
 ]
@@ -107,6 +116,22 @@ def egomotion_from_trajectory(
         )
 
     return egomotion_history(pose_xy_yaw_at, t0_us, rule)
+
+
+def route_in_local(session: SessionState, trajectory: Trajectory) -> np.ndarray:
+    """``[N, 3]`` route waypoints in the local frame; ACS sends them in the rig frame.
+
+    They are the rig frame of ``session.route_timestamp_us``, the tick ACS last sent a
+    route on, so they are lifted through the ego pose of that tick.
+    """
+    raw = np.asarray(session.route_waypoints_in_rig, dtype=np.float64).reshape(-1, 3)
+    waypoints: np.ndarray = raw[np.isfinite(raw).all(axis=1)]
+    times = trajectory.timestamps_us
+    if not len(waypoints) or not times:
+        return np.empty((0, 3))
+    timestamp_us = min(max(int(session.route_timestamp_us), int(times[0])), int(times[-1]))
+    local_from_rig = pose_matrix(trajectory, timestamp_us)
+    return waypoints @ local_from_rig[:3, :3].T + local_from_rig[:3, 3]
 
 
 def pick_history_frames(frames: list[Any], t0_us: int) -> list[Any]:
@@ -182,8 +207,12 @@ class ObservationBuilder:
                 newest.append(frames[-1].timestamp_us)
         return int(min(newest))
 
-    def build(self, session: SessionState) -> Observation:
-        """The model inputs at the newest common camera time."""
+    def build(self, session: SessionState, scene_map: SceneMap | None = None) -> Observation:
+        """The model inputs at the newest common camera time.
+
+        ``scene_map`` is the scenario's map, or ``None`` where it sends none: the
+        model then runs on its camera-only track.
+        """
         t0_us = self.newest_common_time(session)
         with session.lock:
             frames = {
@@ -219,10 +248,51 @@ class ObservationBuilder:
             local_from_rig_t0,
             local_from_rig_history,
             egomotion,
+            self._navigation(session, scene_map, trajectory, local_from_rig_t0, t0_us),
         )
         return Observation(
             model_inputs=assembled.model_inputs,
             initial_speed_mps=assembled.initial_speed_mps,
             t0_us=t0_us,
             local_from_rig_t0=pose_from_matrix(local_from_rig_t0),
+        )
+
+    def _navigation(
+        self,
+        session: SessionState,
+        scene_map: SceneMap | None,
+        trajectory: Trajectory,
+        local_from_rig_t0: np.ndarray,
+        t0_us: int,
+    ) -> NavigationInputs:
+        """The scenario's map and the route ACS sends, drawn as in training."""
+        if scene_map is None:
+            return NavigationInputs()
+        reference_pose = (
+            float(local_from_rig_t0[0, 3]),
+            float(local_from_rig_t0[1, 3]),
+            float(np.arctan2(local_from_rig_t0[1, 0], local_from_rig_t0[0, 0])),
+        )
+        map_context, map_valid = scene_map.map_context(reference_pose)
+        ahead = route_in_local(session, trajectory)
+        if not len(ahead):
+            # A map but no route: the corridor and the goal are unknown, so the route
+            # channels stay zero behind a closed gate, as they do without a map.
+            return NavigationInputs(map_context=map_context, map_valid=map_valid)
+        # nuPlan draws the roadblocks behind the ego too; ACS's route starts at it.
+        behind = travelled_path(
+            lambda time_us: pose_matrix(trajectory, time_us)[:3, 3],
+            t0_us,
+            int(trajectory.timestamps_us[0]),
+        )
+        # ACS rolls the route forward as the ego drives, so its last waypoint is the
+        # goal of the moment -- nuPlan's mission goal is where the logged drive ends.
+        route_mask, route_valid = scene_map.route_mask(
+            np.vstack([behind, ahead]), ahead[-1, :2], reference_pose
+        )
+        return NavigationInputs(
+            map_context=map_context,
+            route_mask=route_mask,
+            map_valid=map_valid,
+            route_valid=route_valid,
         )

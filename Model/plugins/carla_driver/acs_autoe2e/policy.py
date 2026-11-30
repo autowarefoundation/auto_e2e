@@ -39,6 +39,7 @@ from .observation import (
     ObservationBuilder,
 )
 from .rig import dataset_profile, profile_from_session
+from .scene_map import SceneMaps
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,8 @@ class AutoE2EPolicy(BaseDriver):
         self.debug_dir = Path(debug_dir) if debug_dir else None
         self.debug_every = int(os.environ.get("AUTOE2E_ACS_DEBUG_EVERY", "10"))
         self._builders: dict[str, ObservationBuilder] = {}
+        # One map per town, read on the first drive that carries it.
+        self._scene_maps = SceneMaps()
         logger.info("AutoE2EPolicy: checkpoint %s, %s rig, device %s",
                     checkpoint_path, self.dataset.name, self.device)
 
@@ -157,7 +160,7 @@ class AutoE2EPolicy(BaseDriver):
                 debug_scalars={"mock": 1.0},
             )
         try:
-            observation = self._builders[session.uuid].build(session)
+            observation = self._builders[session.uuid].build(session, self._scene_maps.of(ctx.map))
         except HistoryNotReady as reason:
             # Still warming up: hold still rather than guess (ACS's driver.warmup_s
             # lets the history fill before the scenario's clock starts).
@@ -193,6 +196,8 @@ class AutoE2EPolicy(BaseDriver):
                 "history_ready": 1.0,
                 "t0_lag_ms": (ctx.time_now_us - observation.t0_us) / 1000.0,
                 "initial_speed_mps": observation.initial_speed_mps,
+                "map_valid": float(observation.model_inputs["map_valid"].item()),
+                "route_valid": float(observation.model_inputs["route_valid"].item()),
             },
         )
 

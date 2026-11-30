@@ -25,6 +25,8 @@ import numpy as np
 from alpasim_driver.models.base import ModelInputValidationError, PredictionInput
 from alpasim_utils.geometry import Pose, Trajectory
 from reactive_training_contracts import REACTIVE_BEVFORMER_FRAME_INTERVAL_US
+from sim_observation.navigation import TRAVELLED_PATH_M
+from sim_observation.navigation import travelled_path as travelled_path_behind
 from sim_observation.observation import (
     CONTEXT_FRAMES,
     CURRENT_ROW,
@@ -114,29 +116,16 @@ def route_in_local(route: Any, trajectory: Trajectory) -> np.ndarray:
     return waypoints @ local_from_rig[:3, :3].T + local_from_rig[:3, 3]
 
 
-TRAVELLED_PATH_M = 60.0
-"""How far behind the ego the route corridor reaches: the raster's rear extent."""
-
-
 def travelled_path(trajectory: Trajectory, t0_us: int) -> np.ndarray:
-    """``[N, 3]`` ego positions behind ``t0``, oldest first, about 4 m apart, up to 60 m back.
+    """``[N, 3]`` ego positions behind ``t0``, oldest first, up to 60 m back.
 
-    nuPlan training draws every roadblock of the route, including those behind
-    the ego, while AlpaSim's route starts at the ego; the ego's own past fills in
-    the part behind.
+    :func:`sim_observation.navigation.travelled_path` over an AlpaSim trajectory.
     """
-    start_us = trajectory.time_range_us.start
-    points: list[np.ndarray] = []
-    travelled, time_us = 0.0, t0_us
-    previous = np.asarray(trajectory.interpolate_pose(t0_us).vec3, dtype=np.float64)
-    while time_us > start_us and travelled < TRAVELLED_PATH_M:
-        time_us = max(time_us - 200_000, start_us)
-        point = np.asarray(trajectory.interpolate_pose(time_us).vec3, dtype=np.float64)
-        travelled += float(np.linalg.norm(point[:2] - previous[:2]))
-        if not points or np.linalg.norm(point[:2] - points[-1][:2]) >= 4.0:
-            points.append(point)
-        previous = point
-    return np.array(points[::-1]).reshape(-1, 3)
+    return travelled_path_behind(
+        lambda time_us: np.asarray(trajectory.interpolate_pose(time_us).vec3, dtype=np.float64),
+        t0_us,
+        trajectory.time_range_us.start,
+    )
 
 
 class AlpasimStreamParser:
