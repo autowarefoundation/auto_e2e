@@ -25,13 +25,9 @@ from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
-from alpasim_autoe2e.config import (
-    CALIBRATION_DIR,
-    CameraCalibration,
-    RigProfile,
-    load_rig_profile,
-)
+from alpasim_autoe2e.config import CALIBRATION_DIR, load_rig_profile
 from carla_driver_interface.geometry import Pose
+from sim_observation.rig import CameraCalibration, RigProfile
 
 from .lens import FthetaLens, SourceCamera, VirtualView
 

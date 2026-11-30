@@ -16,7 +16,7 @@ graph TD
 ```
 
 - **`AutoE2EDriver`** ([`plugin.py`](./alpasim_autoe2e/plugin.py)) is an AlpaSim `BaseTrajectoryModel`, registered as `autoe2e` under the `alpasim.models` entry point. It rebuilds AutoE2E from the `config` stored in the checkpoint and reads the input contract (camera slots, tile sizes) from it. It then integrates the predicted controls with the training rollout (`training/losses/control_rollout.py`). The result is returned as waypoints anchored at `t0`, the timestamp of the newest camera frame.
-- **`AlpasimStreamParser`** ([`parser.py`](./alpasim_autoe2e/parser.py)) builds the same tensors as the packed training data (`data_parsing/pre_extracted.py`, `data_parsing/kit_scenes`):
+- **`AlpasimStreamParser`** ([`parser.py`](./alpasim_autoe2e/parser.py)) turns the window AlpaSim hands over into rows of frames and interpolated poses, and builds the model inputs from them with [`sim_observation`](../../sim_observation) — the input contract this plugin shares with the [CARLA plugin](../carla_driver/README.md), so one definition of the packed training tensors (`data_parsing/pre_extracted.py`, `data_parsing/kit_scenes`) serves both simulators:
 
 | Input | Built from |
 | :--- | :--- |

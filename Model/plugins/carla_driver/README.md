@@ -10,7 +10,8 @@ ACS hands its ego to a policy over AlpaSim's `egodriver` gRPC contract. [`carla-
 graph TD
     ACS[ACS scenario runner + CARLA] -->|camera frames, ego poses| Policy[AutoE2EPolicy]
     Policy --> Builder[ObservationBuilder]
-    Builder -->|tiles, T8 history, projections, egomotion| Model[AutoE2E]
+    Builder -->|frames on the 500 ms grid, interpolated poses| Shared[sim_observation<br/>shared with the AlpaSim plugin]
+    Shared -->|tiles, T8 history, projections, egomotion| Model[AutoE2E]
     Model -->|64 x acceleration, curvature| Rollout[integrate_controls_torch]
     Rollout -->|plan in the rig frame| ACS
     ACS -->|pure pursuit + PID| Ego[ego vehicle]
@@ -20,7 +21,7 @@ graph TD
   - The predicted controls are integrated with the training rollout.
   - The plan is anchored at `t0`, the newest camera time, and re-expressed in the rig frame of the drive's time.
   - ACS tracks the plan with its trajectory follower.
-- **`ObservationBuilder`** ([`observation.py`](./acs_autoe2e/observation.py)) builds the same tensors as the AlpaSim parser.
+- **`ObservationBuilder`** ([`observation.py`](./acs_autoe2e/observation.py)) builds the model inputs with [`sim_observation`](../../sim_observation), the input contract shared with the [AlpaSim plugin](../alpasim_driver/README.md), so the two simulators cannot drift apart from each other or from training.
   - ACS streams every rendered frame and every tick's ego pose, so the frames 500 ms apart are picked from the stream (within 50 ms, as in training).
   - The egomotion history is 64 rows on a 10 Hz grid, by finite differences of the poses.
   - `map_context` and `route_mask` are zeros with closed validity gates, as under AlpaSim, so the model runs on its camera-only track.

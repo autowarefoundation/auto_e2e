@@ -6,10 +6,12 @@ contract; :mod:`carla_driver_interface` is the policy side of it.
 AutoE2E reactive model on the cameras ACS renders.
 
 Like the AlpaSim plugin, the package imports the AutoE2E model code (the
-repository's ``Model/`` directory) as top-level packages, and the rig profiles
-of the AlpaSim plugin (``alpasim_autoe2e.config``, which needs nothing from
-AlpaSim). Inside this repository it finds both itself; elsewhere, point
-``AUTOE2E_MODEL_ROOT`` at a copy of ``Model/``.
+repository's ``Model/`` directory) as top-level packages: the model itself,
+the shared input contract (``sim_observation``) the two plugins build their
+tensors with, and the rig calibration files of the AlpaSim plugin
+(``alpasim_autoe2e.config``, which needs nothing from AlpaSim). Inside this
+repository it finds both itself; elsewhere, point ``AUTOE2E_MODEL_ROOT`` at a
+copy of ``Model/``.
 """
 
 import os

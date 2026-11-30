@@ -1,17 +1,12 @@
 """Turns AlpaSim ``PredictionInput`` into AutoE2E model inputs.
 
-The tensors follow the packed training contract of the reactive BEVFormer T8
-model (``data_parsing/pre_extracted.py`` and ``data_parsing/kit_scenes``):
-
-* ``camera_tiles``: the current frame of every camera, squashed to a square
-  tile and ImageNet-normalised.
-* ``camera_history_tiles`` / ``history_projections``: the seven previous frames,
-  500 ms apart, with projections that map current-ego points into each
-  historical image (``reference_frame: current_ego``).
-* ``egomotion_history``: 64 rows of ``[speed, acceleration, yaw_rate,
-  curvature]`` derived from the ego poses by finite differences, the way
-  ``data_parsing/kit_scenes/egomotion.py`` derives them, with the curvature
-  rule of the rig profile's dataset.
+The tensors are built by :mod:`sim_observation`, the input contract shared
+with the CARLA plugin, so both simulators feed the model what the packed
+training data holds (``data_parsing/pre_extracted.py`` and
+``data_parsing/kit_scenes``). This module is the AlpaSim half of it: AlpaSim
+hands over a window of ``CONTEXT_FRAMES`` frames per camera and the ego pose
+history, and the parser checks that window, turns it into rows and interpolates
+the poses the shared assembler asks for.
 
 Everything is anchored at ``t0``, the timestamp of the newest camera frame; the
 driver reports the same ``t0`` back to AlpaSim with the prediction.
@@ -19,46 +14,37 @@ driver reports the same ``t0`` back to AlpaSim with the prediction.
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import torch
-import torch.nn.functional as F
 from alpasim_driver.models.base import ModelInputValidationError, PredictionInput
 from alpasim_utils.geometry import Pose, Trajectory
-from navigation.geometry import (
-    AUTOE2E_NAVIGATION_GEOMETRY,
-    MAP_CHANNEL_COUNT,
-    ROUTE_CHANNEL_COUNT,
-)
-from PIL import Image
-from reactive_training_contracts import (
-    REACTIVE_BEVFORMER_FRAME_INTERVAL_US,
-    REACTIVE_BEVFORMER_HISTORY_FRAMES,
-)
-from torchvision import transforms
-from training.dataset_policy import (
-    AUTO_E2E_TIMESTEPS,
-    EGOMOTION_SIGNALS,
-    adapt_egomotion_history,
-    training_policy_for_dataset,
+from reactive_training_contracts import REACTIVE_BEVFORMER_FRAME_INTERVAL_US
+from sim_observation.observation import (
+    CONTEXT_FRAMES,
+    CURRENT_ROW,
+    EGOMOTION_SPAN_US,
+    FRAME_TIMESTAMP_TOLERANCE_US,
+    ObservationAssembler,
+    egomotion_history,
+    history_projections,
+    tile_from_image,
 )
 
-from .config import IMAGE_MEAN, IMAGE_STD, CameraCalibration, EgomotionRule, RigProfile
+from .config import EgomotionRule, RigProfile
 
-CONTEXT_FRAMES = REACTIVE_BEVFORMER_HISTORY_FRAMES + 1
-"""Camera frames per view the model consumes: seven history frames plus t0."""
+__all__ = [
+    "CONTEXT_FRAMES",
+    "AlpasimStreamParser",
+    "ParsedObservation",
+    "egomotion_from_poses",
+    "history_projections",
+    "pose_trajectory",
+]
 
-EGOMOTION_DT_S = 0.1
-"""Row spacing of the egomotion history (the 10 Hz KITScenes timeline)."""
-
-EGOMOTION_SPAN_US = int((AUTO_E2E_TIMESTEPS + 1) * EGOMOTION_DT_S * 1_000_000)
-"""Pose history needed before t0: 64 rows plus one more for centred differences."""
-
-# Same tolerance as the KITScenes T8 history check in data_parsing/kit_scenes.
-_FRAME_TIMESTAMP_TOLERANCE_US = 50_000
+# The shared tolerance, under the name this module has always used for it.
+_FRAME_TIMESTAMP_TOLERANCE_US = FRAME_TIMESTAMP_TOLERANCE_US
 
 
 @dataclass
@@ -92,58 +78,18 @@ def pose_trajectory(ego_pose_history: list[Any]) -> Trajectory:
 def egomotion_from_poses(
     trajectory: Trajectory, t0_us: int, rule: EgomotionRule = EgomotionRule()
 ) -> np.ndarray:
-    """Return the ``(64, 4)`` egomotion history ending one step before ``t0``.
+    """The ``(64, 4)`` egomotion history ending one step before ``t0``.
 
-    Mirrors ``poses_to_arrays`` / ``load_egomotion`` in
-    ``data_parsing/kit_scenes/egomotion.py``: speed is the ground-plane speed,
-    acceleration its time derivative, yaw rate the derivative of the unwrapped
-    yaw and curvature from the dataset's ``rule`` (``yaw_rate / max(speed,
-    0.1)`` for KITScenes), all by ``np.gradient`` on a 10 Hz grid. The rows are
-    the 64 samples before ``t0``, as in training.
+    The finite differences of :func:`sim_observation.egomotion_history`, over
+    an AlpaSim trajectory.
     """
-    steps = np.arange(-(AUTO_E2E_TIMESTEPS + 1), 1)
-    times_us = t0_us + (steps * EGOMOTION_DT_S * 1_000_000).astype(np.int64)
-    positions = np.empty((len(times_us), 2), dtype=np.float64)
-    yaws = np.empty(len(times_us), dtype=np.float64)
-    for index, time_us in enumerate(times_us):
-        pose = trajectory.interpolate_pose(int(time_us))
-        positions[index] = np.asarray(pose.vec3, dtype=np.float64)[:2]
-        yaws[index] = float(pose.yaw())
 
-    velocity = np.gradient(positions, EGOMOTION_DT_S, axis=0)
-    speed = np.linalg.norm(velocity, axis=1)
-    acceleration = np.gradient(speed, EGOMOTION_DT_S)
-    yaw_rate = np.gradient(np.unwrap(yaws), EGOMOTION_DT_S)
-    curvature = rule.curvature(yaw_rate, speed)
-    egomotion = np.stack([speed, acceleration, yaw_rate, curvature], axis=1)
-    # Drop the extra leading row and t0 itself: training rows are [t0-64, t0).
-    return egomotion[1:-1].astype(np.float32)
+    def pose_xy_yaw_at(time_us: int) -> tuple[float, float, float]:
+        pose = trajectory.interpolate_pose(time_us)
+        position = np.asarray(pose.vec3, dtype=np.float64)
+        return float(position[0]), float(position[1]), float(pose.yaw())
 
-
-def history_projections(
-    cameras: tuple[CameraCalibration, ...],
-    local_to_rig_t0: np.ndarray,
-    local_to_rig_history: list[np.ndarray],
-    target_hw: tuple[int, int],
-) -> np.ndarray:
-    """``(H, V, 3, 4)`` projections of current-ego points into history frames.
-
-    Mirrors ``compute_temporal_camera_projection_matrices`` in
-    ``data_parsing/kit_scenes/camera.py``.
-    """
-    frames = []
-    for local_to_rig_past in local_to_rig_history:
-        past_from_current = np.linalg.inv(local_to_rig_past) @ local_to_rig_t0
-        frames.append(
-            np.stack(
-                [
-                    camera.scaled_intrinsic(target_hw)
-                    @ (camera.reference_to_camera() @ past_from_current)[:3, :]
-                    for camera in cameras
-                ]
-            )
-        )
-    return np.stack(frames).astype(np.float32)
+    return egomotion_history(pose_xy_yaw_at, t0_us, rule)
 
 
 class AlpasimStreamParser:
@@ -156,38 +102,20 @@ class AlpasimStreamParser:
         image_size: int,
         front_image_size: int,
     ) -> None:
+        self.assembler = ObservationAssembler(
+            profile, camera_slots, image_size, front_image_size
+        )
         self.profile = profile
-        self.cameras = profile.ordered_by_slots(camera_slots)
+        self.cameras = self.assembler.cameras
         self.image_size = image_size
         self.front_image_size = front_image_size
-        self.policy = training_policy_for_dataset(profile.dataset_name)
-        self.transform = transforms.Compose(
-            [transforms.ToTensor(), transforms.Normalize(IMAGE_MEAN, IMAGE_STD)]
-        )
-        tile_hw = (image_size, image_size)
-        self.projection = torch.from_numpy(
-            np.stack([camera.projection(tile_hw) for camera in self.cameras])
-        ).float()
-        self.front_projection = torch.from_numpy(
-            self.cameras[0].projection((front_image_size, front_image_size))[None]
-        ).float()
+        self.policy = self.assembler.policy
+        self.projection = self.assembler.projection
+        self.front_projection = self.assembler.front_projection
 
     @property
     def camera_ids(self) -> list[str]:
-        return [camera.logical_id for camera in self.cameras]
-
-    def _tile(self, image: Any, size: int) -> torch.Tensor:
-        """Squash a frame to ``size x size`` and normalise it, as in training."""
-        if isinstance(image, bytes):
-            image = Image.open(io.BytesIO(image))
-        elif isinstance(image, torch.Tensor):
-            image = Image.fromarray(image.cpu().numpy())
-        elif isinstance(image, np.ndarray):
-            image = Image.fromarray(image)
-        image = image.convert("RGB")
-        if image.size != (size, size):
-            image = image.resize((size, size), resample=Image.Resampling.BILINEAR)
-        return self.transform(image)
+        return self.assembler.camera_ids
 
     def _frames_by_row(
         self, camera_images: dict[str, list[Any]]
@@ -233,7 +161,7 @@ class AlpasimStreamParser:
 
     def parse(self, prediction_input: PredictionInput) -> ParsedObservation:
         row_times, rows = self._frames_by_row(prediction_input.camera_images)
-        t0_us = row_times[-1]
+        t0_us = row_times[CURRENT_ROW]
 
         if not prediction_input.ego_pose_history:
             raise ModelInputValidationError("AutoE2E: ego pose history is empty")
@@ -252,65 +180,19 @@ class AlpasimStreamParser:
         local_to_rig_t0 = np.asarray(pose_t0.as_se3(), dtype=np.float64)
         local_to_rig_history = [
             np.asarray(trajectory.interpolate_pose(t).as_se3(), dtype=np.float64)
-            for t in row_times[:-1]
+            for t in row_times[:CURRENT_ROW]
         ]
-        tile_hw = (self.image_size, self.image_size)
 
-        visual_tiles = torch.stack(
-            [self._tile(image, self.image_size) for image in rows[-1]]
+        egomotion = egomotion_from_poses(trajectory, t0_us, self.profile.egomotion)
+        assembled = self.assembler.assemble(
+            lambda view, row, size: tile_from_image(rows[row][view], size),
+            local_to_rig_t0,
+            local_to_rig_history,
+            egomotion,
         )
-        front_camera_tile = None
-        if self.profile.native_front_camera_tile:
-            # pre_extracted.py keeps the native front tile and derives the base
-            # tile from it, so the two views of the front camera stay identical.
-            front_camera_tile = self._tile(rows[-1][0], self.front_image_size)
-            visual_tiles[0] = F.interpolate(
-                front_camera_tile.unsqueeze(0),
-                size=(self.image_size, self.image_size),
-                mode="bilinear",
-                align_corners=False,
-                antialias=True,
-            ).squeeze(0)
-        camera_history_tiles = torch.stack(
-            [
-                torch.stack([self._tile(image, self.image_size) for image in row])
-                for row in rows[:-1]
-            ]
-        )
-        camera_history_projection = torch.from_numpy(
-            history_projections(
-                self.cameras, local_to_rig_t0, local_to_rig_history, tile_hw
-            )
-        )
-
-        egomotion = torch.from_numpy(egomotion_from_poses(trajectory, t0_us, self.profile.egomotion))
-        egomotion_history = adapt_egomotion_history(
-            egomotion.reshape(1, AUTO_E2E_TIMESTEPS * EGOMOTION_SIGNALS), self.policy
-        )
-
-        height, width = AUTOE2E_NAVIGATION_GEOMETRY.height_px, AUTOE2E_NAVIGATION_GEOMETRY.width_px
-        model_inputs: dict[str, Any] = {
-            "camera_tiles": visual_tiles.unsqueeze(0),
-            "camera_projection_matrix": self.projection.unsqueeze(0),
-            "camera_history_tiles": camera_history_tiles.unsqueeze(0),
-            "camera_history_projection_matrix": camera_history_projection.unsqueeze(0),
-            "egomotion_history": egomotion_history,
-            "visual_history": torch.zeros(1, 896),
-            # No map or route reaches the driver through AlpaSim's model API, so
-            # the model runs on its camera-only track behind explicit validity
-            # gates (evaluated as "camera_only_missing_map_route").
-            "map_context": torch.zeros(1, MAP_CHANNEL_COUNT, height, width),
-            "route_mask": torch.zeros(1, ROUTE_CHANNEL_COUNT, height, width),
-            "map_valid": torch.zeros(1, dtype=torch.bool),
-            "route_valid": torch.zeros(1, dtype=torch.bool),
-        }
-        if front_camera_tile is not None:
-            model_inputs["front_camera_tile"] = front_camera_tile.unsqueeze(0)
-            model_inputs["front_camera_projection_matrix"] = self.front_projection.unsqueeze(0)
-
         return ParsedObservation(
-            model_inputs=model_inputs,
-            initial_speed_mps=float(egomotion[-1, 0]),
+            model_inputs=assembled.model_inputs,
+            initial_speed_mps=assembled.initial_speed_mps,
             t0_us=t0_us,
             pose_local_to_rig_t0=pose_t0,
         )
