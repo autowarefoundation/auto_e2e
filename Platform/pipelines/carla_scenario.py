@@ -26,6 +26,7 @@ on shared storage.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import re
@@ -60,6 +61,9 @@ POLICY_READY_TIMEOUT_S = 600.0
 """How long to wait for the policy to load its checkpoint and listen."""
 
 POLICY_STOP_TIMEOUT_S = 30.0
+
+LOCKED_REQUIREMENTS = "/workspace/acs-requirements.txt"
+"""What the task image was built from: ``uv export`` of the closed-loop lock."""
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 _CHECKPOINT_RE = re.compile(r"^(MOCK|UNTRAINED|/[^\s;|&]*\.pt)$")
@@ -278,41 +282,77 @@ def collect(name: str, checkpoint_path: str, experiment: str) -> bool:
     return done.returncode == 0
 
 
+def config_digest(manifest: Any) -> str:
+    """One digest over what every case of a batch was prepared to run.
+
+    ACS already records it per case: a manifest case holds its resolved config and
+    the sha256 of every file that config names (``slurm/manifest.py``
+    ``config_files``), and the worker refuses a case that no longer resolves to the
+    config it was prepared with. This is that record reduced to one value, so that
+    two batches can be told apart, or recognised, by a search rather than by reading
+    two manifests.
+    """
+    cases = manifest.get("cases", []) if isinstance(manifest, dict) else []
+    canonical = json.dumps(cases, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _record(
     name: str, checkpoint_path: str, experiment: str, batch_dir: str, results: Any
 ) -> None:
-    """Log the batch's outcome and the versions it ran with to MLflow.
+    """Log the batch's outcome, what it was prepared to run, and what ran it.
 
-    The versions matter as much as the verdicts: a closed-loop result is only
-    comparable against another run of the same ACS, CARLA, interface and map.
+    A closed-loop result is comparable only against a run of the same scenarios on
+    the same software, so both go in: the digest of the batch's prepared cases, and
+    the versions of everything between the model and the road.
     """
     import mlflow
 
-    mlflow.set_tracking_uri(MLFLOW_URI)
-    mlflow.set_experiment(experiment)
+    manifest_path = f"{batch_dir}/slurm/manifest.json"
+    manifest: Any = {}
+    if os.path.exists(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+
     cases = results.get("cases", results if isinstance(results, list) else [])
     passed = sum(1 for case in cases if str(case.get("result", "")).upper() == "PASS")
+
+    mlflow.set_tracking_uri(MLFLOW_URI)
+    mlflow.set_experiment(experiment)
     with mlflow.start_run(run_name=f"carla-{name}"):
         mlflow.log_params({
             "batch": name,
             "batch_dir": batch_dir,
             "checkpoint_path": checkpoint_path,
             "task_image": SCENARIO_IMAGE,
-            **{f"version.{package}": version for package, version in _versions().items()},
+            "scenario_config_sha256": config_digest(manifest),
+            **{f"version.{package}": found for package, found in _versions().items()},
         })
         mlflow.log_metrics({"cases": len(cases), "passed": passed})
         mlflow.log_artifact(f"{batch_dir}/batch_results.json")
-        manifest = f"{batch_dir}/slurm/manifest.json"
-        if os.path.exists(manifest):
-            mlflow.log_artifact(manifest)
+        if os.path.exists(manifest_path):
+            # The digest's source: every case's resolved config and file hashes.
+            mlflow.log_artifact(manifest_path)
+        if os.path.exists(LOCKED_REQUIREMENTS):
+            # What the image was built from, as the image itself records it.
+            mlflow.log_artifact(LOCKED_REQUIREMENTS)
 
 
 def _versions() -> dict[str, str]:
-    """The installed versions a closed-loop result depends on."""
+    """The installed versions a closed-loop result depends on.
+
+    What is installed, not what was asked for: the image is built from
+    ``experiment/closed-loop-carla/uv.lock``, and this is what that resolved to.
+    """
     from importlib.metadata import PackageNotFoundError, version
 
     found = {}
-    for package in ("autoware-carla-scenario", "carla-driver-interface", "simple-lanelet2"):
+    for package in (
+        "autoware-carla-scenario",
+        "autoe2e-acs",
+        "carla-driver-interface",
+        "simple-lanelet2",
+    ):
         try:
             found[package] = version(package)
         except PackageNotFoundError:

@@ -239,3 +239,63 @@ def test_a_checkpoint_that_is_not_one_is_refused(checkpoint: str) -> None:
 
 def test_the_policy_port_is_the_one_the_driver_preset_dials() -> None:
     assert batch.POLICY_PORT == 50051
+
+
+# -- what a result is comparable against ------------------------------------
+
+
+def test_the_image_installs_the_scenario_side_from_the_lock() -> None:
+    """A lower bound would let two batches run different ACS versions."""
+    dockerfile = (
+        Path(__file__).resolve().parents[1] / "docker" / "carla-scenario" / "Dockerfile"
+    ).read_text()
+    assert "uv export --frozen" in dockerfile
+    assert "experiment/closed-loop-carla" in dockerfile
+    assert "autoware-carla-scenario>=" not in dockerfile, (
+        "the scenario side comes from the lock, not from a specifier"
+    )
+    assert batch.LOCKED_REQUIREMENTS in dockerfile, (
+        "the export stays in the image, and collect logs it"
+    )
+
+
+def test_the_lock_pins_the_scenario_side_exactly() -> None:
+    lock = (
+        Path(__file__).resolve().parents[2]
+        / "experiment" / "closed-loop-carla" / "uv.lock"
+    ).read_text()
+    for package in ("autoware-carla-scenario", "carla-driver-interface"):
+        assert f'name = "{package}"' in lock
+    # uv.lock states one version per package; a specifier would not be a lock.
+    assert "specifier" not in lock.split('name = "autoware-carla-scenario"')[1][:200]
+
+
+def test_the_config_digest_is_the_manifests_prepared_cases() -> None:
+    """ACS records each case's resolved config and its files' hashes; this is them."""
+    manifest = {
+        "version": 1,
+        "cases": [
+            {"index": 0, "label": "left", "config": {"a": 1},
+             "files": {"/maps/town.osm": "ab" * 32}},
+        ],
+    }
+    digest = batch.config_digest(manifest)
+    assert len(digest) == 64 and digest == batch.config_digest(dict(manifest))
+    # Anything the manifest records about a case changes it.
+    changed = {"version": 1, "cases": [
+        {"index": 0, "label": "left", "config": {"a": 2},
+         "files": {"/maps/town.osm": "ab" * 32}},
+    ]}
+    assert batch.config_digest(changed) != digest
+    rehashed = {"version": 1, "cases": [
+        {"index": 0, "label": "left", "config": {"a": 1},
+         "files": {"/maps/town.osm": "cd" * 32}},
+    ]}
+    assert batch.config_digest(rehashed) != digest
+    # What the batch is, not how its manifest was written.
+    assert batch.config_digest({"cases": manifest["cases"], "version": 2}) == digest
+
+
+def test_a_manifest_that_is_not_one_still_digests() -> None:
+    assert len(batch.config_digest({})) == 64
+    assert batch.config_digest([]) == batch.config_digest({})

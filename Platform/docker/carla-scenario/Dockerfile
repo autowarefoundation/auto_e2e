@@ -54,32 +54,46 @@ RUN mkdir -p ${CARLA_ROOT} \
     && rm /tmp/carla.tar.gz \
     && test -x ${CARLA_EXECUTABLE}
 
-# The scenario runner and the policy server. simple-lanelet2 is what reads an ACS
-# Lanelet2 map in its local frame (parser="autoware_osm_handler").
-RUN pip install --no-cache-dir \
-    "autoware-carla-scenario>=28.3.3" \
-    "carla-driver-interface>=2.5" \
-    "simple-lanelet2>=1.4" \
-    timm==1.0.27 \
-    mlflow-skinny==3.13.0 \
-    flytekit==1.16.24 \
-    kubernetes \
-    boto3==1.43.0 \
-    scipy==1.15.3 \
-    pillow==11.1.0 \
-    pyyaml
-
 COPY Model/ /workspace/Model/
 COPY Platform/pipelines/ /workspace/Platform/pipelines/
 COPY experiment/closed-loop-carla/ /workspace/experiment/closed-loop-carla/
 
+# The scenario runner, from the lock rather than from its lower bound: a closed-loop
+# result is comparable only against a run of the same ACS, and
+# experiment/closed-loop-carla/uv.lock already resolves one
+# (autoware-carla-scenario 28.3.3, carla-driver-interface 2.5.0). Exporting it keeps
+# the image on exactly those versions and fails the build if the lock is stale.
+COPY --from=ghcr.io/astral-sh/uv:0.9.7 /uv /usr/local/bin/uv
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes \
+        --directory /workspace/experiment/closed-loop-carla \
+        -o /workspace/acs-requirements.txt \
+    && pip install --no-cache-dir -r /workspace/acs-requirements.txt
+
 # The ACS presets that register driver=autoe2e_nuplan and its Cosmos3 variants.
 RUN pip install --no-cache-dir --no-deps /workspace/experiment/closed-loop-carla
+
+# What the policy needs on top. simple-lanelet2 reads an ACS Lanelet2 map in its
+# local frame (parser="autoware_osm_handler"); it is pinned here rather than in the
+# lock because the lock is the scenario side's, and 1.4 is not released yet.
+RUN pip install --no-cache-dir \
+    "simple-lanelet2>=1.4,<2" \
+    timm==1.0.27 \
+    mlflow-skinny==3.13.0 \
+    flytekit==1.16.24 \
+    kubernetes==34.1.0 \
+    boto3==1.43.0 \
+    scipy==1.15.3 \
+    pillow==11.1.0 \
+    PyYAML==6.0.3
 
 # The policy imports the AutoE2E model code and the CARLA plugin as top-level packages.
 ENV AUTOE2E_MODEL_ROOT=/workspace/Model
 ENV PYTHONPATH=/workspace/Model:/workspace/Model/plugins/carla_driver:/workspace
 
+# `uv export --frozen` already fails when the lock does not match its pyproject, and
+# pip installed exactly what it exported; this is the smoke test on top of that.
+# /workspace/acs-requirements.txt stays in the image as the record of what it holds.
 RUN python -c "import acs_autoe2e.policy; import lanelet2.io; print('policy and lanelet2 import')" \
     && scenario --help > /dev/null \
     && scenario-flyte --help > /dev/null
+

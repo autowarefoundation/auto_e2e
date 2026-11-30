@@ -108,10 +108,24 @@ pyflyte run --remote Platform/pipelines/carla_scenario.py carla_scenario_batch \
 ```
 
 `prepare` expands and checks the batch and writes its manifest, the fan-out runs the
-cases, and `collect` writes `batch_results.json` and records the batch in MLflow with
-the ACS, `carla-driver-interface`, `simple-lanelet2` and CARLA versions it ran with.
-The workflow returns whether every case passed, so a batch whose scenarios fail is a
+cases, and `collect` writes `batch_results.json` and records the batch in MLflow. The
+workflow returns whether every case passed, so a batch whose scenarios fail is a
 result rather than a failed execution.
+
+**What makes a result comparable** is recorded with it, and both halves already
+exist rather than being invented here:
+
+- `scenario_config_sha256` — one digest over the batch's prepared cases. ACS's
+  manifest holds each case's resolved Hydra config and the sha256 of every file that
+  config names, and its worker refuses a case that no longer resolves to what it was
+  prepared with; the digest reduces that to one value MLflow can be searched by, and
+  the manifest itself is logged beside it.
+- `version.*` — the installed `autoware-carla-scenario`, `autoe2e-acs`,
+  `carla-driver-interface`, `simple-lanelet2` and CARLA. The image installs the
+  scenario side by exporting
+  [`experiment/closed-loop-carla/uv.lock`](../experiment/closed-loop-carla/uv.lock),
+  not by resolving `>=28.3.3` again, so two batches on one image ran one ACS; the
+  export stays in the image at `/workspace/acs-requirements.txt` and is logged too.
 
 A task runs the AutoE2E policy and the scenario runner in its own pod: the policy
 serves the egodriver contract on `localhost:50051` and ACS's worker starts and stops
