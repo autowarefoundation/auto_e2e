@@ -62,17 +62,35 @@ HYPERION_MOUNTS = {
 }
 
 
-def carla_mount(camera_to_reference: np.ndarray, rear_axle_x: float) -> dict[str, float]:
-    """``position_*``, ``roll``, ``pitch``, ``yaw`` of one camera for ACS."""
+def body_rpy(camera_to_reference: np.ndarray) -> tuple[float, float, float]:
+    """Roll, pitch and yaw of a camera's body in the rig frame, in radians.
+
+    The body is the optical frame turned upright: x along the optical axis, z up.
+    Right-handed throughout, so yaw is positive to the left, as the rig frame is
+    (and as alpasim reads it); ACS negates yaw and pitch for CARLA's left-handed
+    one (:func:`carla_mount`).
+    """
     optical = camera_to_reference[:3, :3]
-    # camera body (x along the optical axis, z up) in the rig frame
     forward, up = optical[:, 2], -optical[:, 1]
     yaw_left = math.atan2(forward[1], forward[0])
     pitch = math.asin(max(-1.0, min(1.0, forward[2])))
     # roll: the body's up axis turned about the optical axis, from the level up axis
     level_left = np.array([-math.sin(yaw_left), math.cos(yaw_left), 0.0])
     level_up = np.cross(forward, level_left)
-    roll_left = math.atan2(float(np.dot(np.cross(level_up, up), forward)), float(np.dot(level_up, up)))
+    roll_left = math.atan2(
+        float(np.dot(np.cross(level_up, up), forward)), float(np.dot(level_up, up))
+    )
+    return roll_left, pitch, yaw_left
+
+
+def horizontal_fov_deg(intrinsic: np.ndarray, width: int) -> float:
+    """The angle a camera's image spans across, in degrees."""
+    return math.degrees(2.0 * math.atan(width / (2.0 * float(intrinsic[0, 0]))))
+
+
+def carla_mount(camera_to_reference: np.ndarray, rear_axle_x: float) -> dict[str, float]:
+    """``position_*``, ``roll``, ``pitch``, ``yaw`` of one camera for ACS."""
+    roll_left, pitch, yaw_left = body_rpy(camera_to_reference)
     x, y, z = camera_to_reference[:3, 3]
     return {
         "position_x": round(float(x) + rear_axle_x, 4),
@@ -95,7 +113,7 @@ def carla_image(intrinsic: np.ndarray, size_wh: tuple[int, int]) -> dict[str, fl
     return {
         "image_width": int(width),
         "image_height": carla_height + (carla_height % 2),
-        "fov": round(math.degrees(2.0 * math.atan(width / (2.0 * fx))), 4),
+        "fov": round(horizontal_fov_deg(intrinsic, width), 4),
     }
 
 

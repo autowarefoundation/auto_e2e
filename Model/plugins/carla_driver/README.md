@@ -69,6 +69,26 @@ The generated presets ship in the ACS package [`experiment/closed-loop-carla`](.
 
 Every preset declares `warmup_s: 7.0`. ACS runs the ego onto its spawn pose for 7 s before the scenario starts, so the 6.4 s egomotion history and the 3.5 s camera history are real when AutoE2E takes over. The policy's output is ignored during the warm-up.
 
+## The simulator is a config choice
+
+This policy and the [AlpaSim plugin](../alpasim_driver/README.md) drive the ego through one contract — AlpaSim's `egodriver` gRPC — and, since both build their model inputs from [`sim_observation`](../../sim_observation), what a run still chooses is which simulator it names. [`tools/driver_preset.py`](./tools/driver_preset.py) writes that choice's driver config, from one rig description and for one policy:
+
+```bash
+python tools/driver_preset.py carla   nuplan       > autoe2e_nuplan.yaml   # the ACS preset above
+python tools/driver_preset.py alpasim nuplan_nurec --out-dir conf          # the wizard's driver group
+```
+
+Both name `acs_autoe2e.policy:AutoE2EPolicy` and place one rig: the same cameras, at the same mounts, spanning the same angles. They differ only in what each simulator needs said — CARLA mounts a camera on the vehicle actor in a left-handed frame, so the mount is mirrored and the rear-axle offset applied; AlpaSim redefines the scene's own cameras as the rig's through `runtime.extra_cameras`, with the profile's exact intrinsics (nuPlan's `fy > fx`, which a field of view alone cannot say). `nuplan_nurec` is `nuplan` renamed onto the NuRec scene cameras, with the same geometry — the ids are the simulator's, the rig is not.
+
+The AlpaSim side runs the policy as that simulator's driver *service*, over the same contract:
+
+```bash
+carla-driver-interface alpasim build-image --policy acs_autoe2e.policy:AutoE2EPolicy ...
+alpasim-wizard driver=autoe2e_nuplan_nurec 'hydra.searchpath=[file://<conf>]'
+```
+
+This is the gRPC path. The in-process plugin (`alpasim_autoe2e`, registered under `alpasim.models`) is a separate driver and is unaffected; [`experiment/closed-loop`](../../../experiment/closed-loop) and its RL loop still use it. What makes one policy enough for both is that the session carries the scene id (`DriveSessionRequest.debug_info.scene_id`), so the policy can build the map and route on either side. **Not run on AlpaSim from here** — the config is generated and checked, not exercised.
+
 ## Running a scenario
 
 The policy runs in the AutoE2E environment (Python 3.12) and the scenario runner in the ACS environment. They talk over gRPC.
