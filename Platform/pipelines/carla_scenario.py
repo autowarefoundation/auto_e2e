@@ -35,7 +35,8 @@ import signal
 import socket
 import subprocess
 import time
-from typing import Any, List, NamedTuple
+from pathlib import Path
+from typing import Any, Iterable, List, NamedTuple
 
 from flytekit import Resources, dynamic, map_task, task, workflow
 
@@ -64,6 +65,15 @@ POLICY_STOP_TIMEOUT_S = 30.0
 
 LOCKED_REQUIREMENTS = "/workspace/acs-requirements.txt"
 """What the task image was built from: ``uv export`` of the closed-loop lock."""
+
+TRAJECTORY_SUFFIX = ".trajectory.jsonl"
+"""ACS names a run's trajectory log ``{stem}.trajectory.jsonl``."""
+
+_MAP_RECORD_SEARCH_LINES = 8
+"""A trajectory log's ``map`` record is its second line; a few more to spare."""
+
+_PARAM_VALUE_LIMIT = 500
+"""MLflow refuses a longer parameter value."""
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 _CHECKPOINT_RE = re.compile(r"^(MOCK|UNTRAINED|/[^\s;|&]*\.pt)$")
@@ -297,14 +307,88 @@ def config_digest(manifest: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def map_records(batch_dir: str) -> List[dict]:
+    """The ``map`` record of every trajectory log a batch's runs wrote.
+
+    ACS writes one at the head of each log (schema 2): the map's ``name``, the
+    ``source`` it resolved to and the ``sha256`` of the Lanelet2 and OpenDRIVE files
+    the run read.
+    """
+    records = []
+    for path in sorted(Path(batch_dir).rglob(f"*{TRAJECTORY_SUFFIX}")):
+        record = _map_record(path)
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def _map_record(path: Path) -> dict | None:
+    """The ``map`` line of one trajectory log, without reading the whole log."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for _, line in zip(range(_MAP_RECORD_SEARCH_LINES), handle):
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and record.get("type") == "map":
+                    return record
+    except OSError:
+        return None
+    return None
+
+
+def map_params(records: Iterable[dict]) -> dict[str, str]:
+    """What map the batch ran on, as parameters, and whether it ran on one.
+
+    The map a closed-loop result is about is the one the runs read, not the one the
+    config named: ``map.pack`` may name a branch, and a branch is resolved again by
+    every task of a batch (ACS ``docs/maps.md``, *Pinning and why it matters*), so a
+    batch can mix revisions without saying so. These come from the runs themselves,
+    and ``map.revisions`` is how many distinct ones they found -- anything but 1 is
+    worth looking at.
+    """
+    found: dict[str, set] = {"name": set(), "source": set(), "lanelet2": set(), "opendrive": set()}
+    for record in records:
+        found["name"].add(str(record.get("name") or ""))
+        found["source"].add(str(record.get("source") or ""))
+        for key in ("lanelet2", "opendrive"):
+            file_record = record.get(key)
+            digest = file_record.get("sha256") if isinstance(file_record, dict) else None
+            found[key].add(str(digest or ""))
+    revisions = {
+        (record.get("name"), record.get("source"),
+         (record.get("lanelet2") or {}).get("sha256") if isinstance(record.get("lanelet2"), dict)
+         else None)
+        for record in records
+    }
+    params = {"map.revisions": str(len(revisions))}
+    for key, values in found.items():
+        stated = sorted(value for value in values if value)
+        if stated:
+            params[f"map.{key}" if key in {"name", "source"} else f"map.{key}_sha256"] = (
+                _joined(stated)
+            )
+    return params
+
+
+def _joined(values: List[str]) -> str:
+    """The values as one parameter, short enough for MLflow to take."""
+    joined = " | ".join(values)
+    if len(joined) <= _PARAM_VALUE_LIMIT:
+        return joined
+    return joined[: _PARAM_VALUE_LIMIT - 3] + "..."
+
+
 def _record(
     name: str, checkpoint_path: str, experiment: str, batch_dir: str, results: Any
 ) -> None:
     """Log the batch's outcome, what it was prepared to run, and what ran it.
 
     A closed-loop result is comparable only against a run of the same scenarios on
-    the same software, so both go in: the digest of the batch's prepared cases, and
-    the versions of everything between the model and the road.
+    the same software and the same roads, so all three go in: the digest of the
+    batch's prepared cases, the map its runs actually read, and the versions of
+    everything between the model and the road.
     """
     import mlflow
 
@@ -316,6 +400,7 @@ def _record(
 
     cases = results.get("cases", results if isinstance(results, list) else [])
     passed = sum(1 for case in cases if str(case.get("result", "")).upper() == "PASS")
+    maps = map_records(batch_dir)
 
     mlflow.set_tracking_uri(MLFLOW_URI)
     mlflow.set_experiment(experiment)
@@ -326,9 +411,18 @@ def _record(
             "checkpoint_path": checkpoint_path,
             "task_image": SCENARIO_IMAGE,
             "scenario_config_sha256": config_digest(manifest),
+            **map_params(maps),
             **{f"version.{package}": found for package, found in _versions().items()},
         })
-        mlflow.log_metrics({"cases": len(cases), "passed": passed})
+        mlflow.log_metrics({
+            "cases": len(cases),
+            "passed": passed,
+            # A batch that mixed map revisions is not one result; 1 is the only
+            # number that needs no explanation.
+            "map_revisions": len({
+                (record.get("name"), record.get("source")) for record in maps
+            }),
+        })
         mlflow.log_artifact(f"{batch_dir}/batch_results.json")
         if os.path.exists(manifest_path):
             # The digest's source: every case's resolved config and file hashes.

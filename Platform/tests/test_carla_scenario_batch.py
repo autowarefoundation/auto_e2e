@@ -9,6 +9,7 @@ every pod mounts the batch's volume at the path the batch's manifest records.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -299,3 +300,85 @@ def test_the_config_digest_is_the_manifests_prepared_cases() -> None:
 def test_a_manifest_that_is_not_one_still_digests() -> None:
     assert len(batch.config_digest({})) == 64
     assert batch.config_digest([]) == batch.config_digest({})
+
+
+# -- which roads the result is about ----------------------------------------
+
+MAP_RECORD = {
+    "type": "map",
+    "name": "Town10HD_Opt",
+    "source": "carla-pack:tier4/carla-packs/NishishinjukuPack@1.2.0",
+    "lanelet2": {"path": "/maps/lanelet2_map.osm", "sha256": "5d88" + "0" * 60, "bytes": 1},
+    "opendrive": {"path": "/maps/Town10HD_Opt.xodr", "sha256": "9a1f" + "0" * 60, "bytes": 2},
+}
+
+
+def _batch_with_logs(root: Path, records: list[dict]) -> str:
+    """A batch directory holding one trajectory log per record, as ACS writes them."""
+    outputs = root / "outputs" / "2026-11-30" / "12-00-00"
+    outputs.mkdir(parents=True)
+    for index, record in enumerate(records):
+        lines = [
+            {"type": "world", "schema_version": 2, "map": "Carla/Maps/Town10HD_Opt"},
+            record,
+            {"type": "state", "t": 0.0},
+        ]
+        (outputs / f"case{index}.trajectory.jsonl").write_text(
+            "\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8"
+        )
+    return str(root)
+
+
+def test_the_map_comes_from_what_the_runs_read(tmp_path: Path) -> None:
+    """Not from the config: a `map.pack` may name a branch, resolved per task."""
+    batch_dir = _batch_with_logs(tmp_path, [MAP_RECORD, MAP_RECORD])
+    params = batch.map_params(batch.map_records(batch_dir))
+    assert params["map.name"] == "Town10HD_Opt"
+    assert params["map.source"] == "carla-pack:tier4/carla-packs/NishishinjukuPack@1.2.0"
+    assert params["map.lanelet2_sha256"] == MAP_RECORD["lanelet2"]["sha256"]
+    assert params["map.opendrive_sha256"] == MAP_RECORD["opendrive"]["sha256"]
+    assert params["map.revisions"] == "1"
+
+
+def test_a_batch_that_mixed_map_revisions_says_so(tmp_path: Path) -> None:
+    moved = dict(MAP_RECORD, source="carla-pack:tier4/carla-packs/NishishinjukuPack@1.3.0")
+    params = batch.map_params(batch.map_records(_batch_with_logs(tmp_path, [MAP_RECORD, moved])))
+    assert params["map.revisions"] == "2"
+    assert "1.2.0" in params["map.source"] and "1.3.0" in params["map.source"]
+
+
+def test_a_batch_whose_cases_never_ran_has_no_map(tmp_path: Path) -> None:
+    (tmp_path / "outputs").mkdir()
+    params = batch.map_params(batch.map_records(str(tmp_path)))
+    assert params == {"map.revisions": "0"}
+
+
+def test_the_map_record_is_read_without_the_rest_of_the_log(tmp_path: Path) -> None:
+    """A trajectory log is long; only its head is ever read."""
+    batch_dir = _batch_with_logs(tmp_path, [MAP_RECORD])
+    log, = (tmp_path / "outputs").rglob("*.trajectory.jsonl")
+    with open(log, "a", encoding="utf-8") as handle:
+        for index in range(10_000):
+            handle.write(json.dumps({"type": "state", "t": index * 0.05}) + "\n")
+    assert batch.map_params(batch.map_records(batch_dir))["map.name"] == "Town10HD_Opt"
+
+
+def test_a_log_without_a_map_record_is_skipped(tmp_path: Path) -> None:
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    # Schema version 1 wrote no `map` record, and a truncated log may have none.
+    (outputs / "old.trajectory.jsonl").write_text(
+        json.dumps({"type": "world", "map": "Carla/Maps/Town10HD_Opt"}) + "\nnot json\n",
+        encoding="utf-8",
+    )
+    assert batch.map_records(str(tmp_path)) == []
+
+
+def test_a_long_value_is_cut_to_what_mlflow_takes(tmp_path: Path) -> None:
+    many = [
+        dict(MAP_RECORD, source=f"carla-pack:tier4/carla-packs/Pack@{index}.0.0")
+        for index in range(100)
+    ]
+    params = batch.map_params(batch.map_records(_batch_with_logs(tmp_path, many)))
+    assert len(params["map.source"]) <= 500
+    assert params["map.revisions"] == "100"

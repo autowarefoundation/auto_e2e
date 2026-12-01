@@ -126,6 +126,14 @@ exist rather than being invented here:
   [`experiment/closed-loop-carla/uv.lock`](../experiment/closed-loop-carla/uv.lock),
   not by resolving `>=28.3.3` again, so two batches on one image ran one ACS; the
   export stays in the image at `/workspace/acs-requirements.txt` and is logged too.
+- `map.*` — the map the runs **read**, from the `map` record at the head of each
+  trajectory log: its name, the source it resolved to
+  (`carla-pack:OWNER/REPO/PACK@VERSION` for a content pack, named with the version
+  it resolved to, or a ref with the commit it resolved to) and the sha256 of the
+  Lanelet2 and OpenDRIVE files themselves. Not the configured `map.pack`: that may
+  name a branch, and a branch is resolved again by every task, so a batch can mix
+  revisions. `map.revisions` is how many the runs found — anything but 1 means the
+  batch is not one result, and is worth looking at before the verdicts are.
 
 A task runs the AutoE2E policy and the scenario runner in its own pod: the policy
 serves the egodriver contract on `localhost:50051` and ACS's worker starts and stops
