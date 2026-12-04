@@ -45,7 +45,7 @@ ACS writes a map set per town under its `driver.map_dir`, converted from the tow
 
 A scenario that sends no map, or one whose map cannot be read, leaves both zero with `map_valid = route_valid = False` — the camera-only track, which is what this driver did before.
 
-**The map is read in its `local` frame.** An ACS Lanelet2 file states its geometry twice: as WGS84 on every node, and as `local_x` / `local_y` tags. Only the tags are the frame the ego poses and the route are in — [autoware_carla_scenario#285](https://github.com/autowarefoundation/autoware_carla_scenario/issues/285) — and the WGS84 is a placeholder. Only Autoware's parser reads them, so the file is loaded as `lanelet2.io.load(path, projector, parser="autoware_osm_handler")`, which needs [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2) ≥ 1.4 (a plain wheel; no ROS, no Boost). Its routing graph then gives the topology.
+**The map is read in its `local` frame.** An ACS Lanelet2 file states its geometry twice: as WGS84 on every node, and as `local_x` / `local_y` tags. Only the tags are the frame the ego poses and the route are in — [autoware_carla_scenario#285](https://github.com/autowarefoundation/autoware_carla_scenario/issues/285) — and the WGS84 is a placeholder. Only Autoware's parser reads them, so the file is loaded as `lanelet2.io.load(path, projector, parser="autoware_osm_handler")`, which needs [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2) ≥ 1.4 (a plain wheel; no ROS, no Boost). ACS depends on it already, so a run installed from [`experiment/closed-loop-carla`](../../../experiment/closed-loop-carla)'s lock has it pinned. Its routing graph then gives the topology.
 
 ## Driver presets
 

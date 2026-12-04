@@ -72,11 +72,11 @@ RUN uv export --frozen --no-dev --no-emit-project --no-hashes \
 # The ACS presets that register driver=autoe2e_nuplan and its Cosmos3 variants.
 RUN pip install --no-cache-dir --no-deps /workspace/experiment/closed-loop-carla
 
-# What the policy needs on top. simple-lanelet2 reads an ACS Lanelet2 map in its
-# local frame (parser="autoware_osm_handler"); it is pinned here rather than in the
-# lock because the lock is the scenario side's, and 1.4 is not released yet.
+# What the policy needs on top. simple-lanelet2 is not here: the scenario side
+# already depends on it, so the lock pins the version that reads an ACS Lanelet2 map
+# in its local frame (parser="autoware_osm_handler", simple-lanelet2 1.4), and the
+# export above installs exactly that.
 RUN pip install --no-cache-dir \
-    "simple-lanelet2>=1.4,<2" \
     timm==1.0.27 \
     mlflow-skinny==3.13.0 \
     flytekit==1.16.24 \

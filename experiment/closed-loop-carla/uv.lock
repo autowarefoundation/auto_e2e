@@ -132,12 +132,21 @@ dependencies = [
     { name = "autoware-carla-scenario" },
 ]
 
+[package.optional-dependencies]
+cosmos = [
+    { name = "carla-canvas", extra = ["client"] },
+]
+
 [package.metadata]
-requires-dist = [{ name = "autoware-carla-scenario", specifier = ">=28.3.3" }]
+requires-dist = [
+    { name = "autoware-carla-scenario", specifier = ">=30.2.0" },
+    { name = "carla-canvas", extras = ["client"], marker = "extra == 'cosmos'", specifier = ">=0.2" },
+]
+provides-extras = ["cosmos"]
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "28.3.3"
+version = "30.9.36"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -146,6 +155,7 @@ dependencies = [
     { name = "grpcio" },
     { name = "hydra-core" },
     { name = "jinja2" },
+    { name = "lxml" },
     { name = "mypy" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -163,21 +173,50 @@ dependencies = [
     { name = "python-multipart", version = "0.0.34", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pyxodr" },
     { name = "pyyaml" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "sentry-sdk" },
     { name = "simple-lanelet2" },
+    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "tqdm" },
     { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "z3-solver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/db/8a/b9b39dcb18e99166d6adce1b41364fe3408807eddf0b29c86e3878b146b4/autoware_carla_scenario-28.3.3.tar.gz", hash = "sha256:71d1dff3ede1913a479bc937c4e2c7e7b1c611edb9139f5cc280c4f79d7a9ab0", size = 2651434, upload-time = "2026-11-22T10:53:32.118Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/87/c14e7a377eee0b7d704740c2a3d3ea3d972dc6515063a3b15ce87741dea0/autoware_carla_scenario-30.9.36.tar.gz", hash = "sha256:df7f94442bced982b65c8e0b81aa8b256d07a8958ef5e4fd7a2d49392fc042ab", size = 3165727, upload-time = "2026-12-04T06:50:35.869Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/4f/43d4df5445979114f643213cd01b93e8fb283d483cca97a78bc4f6236378/autoware_carla_scenario-28.3.3-py3-none-any.whl", hash = "sha256:fcd13d12ac99d1f367030b177cf9e54be1269e3bdc52f14fd53cada56e686276", size = 3070576, upload-time = "2026-11-22T10:53:29.706Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/60/fb0d11c63726d63dab659c58c0574993a765fee6f624fbbdf29200b10d95/autoware_carla_scenario-30.9.36-py3-none-any.whl", hash = "sha256:198b5276273ede6d9b9f8456a351b306a1ddbabc96bc314636652cb441756970", size = 3619853, upload-time = "2026-12-04T06:50:32.365Z" },
+]
+
+[[package]]
+name = "carla-canvas"
+version = "0.2.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "protobuf" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1f/43/41fb7d3142ca502fe45081d6120582e3aff9db7e012c44aec262ab1be204/carla_canvas-0.2.3.tar.gz", hash = "sha256:4b0fc8a6a5d0e3df7eeaaf710e3d795dde19cab9ad046faf2670b315558f9b76", size = 104890, upload-time = "2026-12-04T00:13:27.397Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/0d/aae1299c503962c50babd71b85a6be6d77b875c56a067ba3762c88ef7763/carla_canvas-0.2.3-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e3819d7c15141b9d45a585af9a6cceae64c60401bc44fbfa8b7b2ce254dd2270", size = 7142762, upload-time = "2026-12-04T00:13:23.991Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/62/921dcd23cebb785208664537ddfc1bfd3a0e27a80fde655f00c1ef5952ad/carla_canvas-0.2.3-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fcc7268a1605bc7bbf228d9e2410fe2e841cc33678cc1d51b0a2868fa6879627", size = 7958118, upload-time = "2026-12-04T00:13:25.878Z" },
+]
+
+[package.optional-dependencies]
+client = [
+    { name = "typesafe-carla" },
 ]
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.5.0"
+version = "2.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio" },
@@ -191,9 +230,9 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fe/90/3aac44d270cdca17676a2b6187ddee842fd3160fe6d00b3f58b55b642edc/carla_driver_interface-2.5.0.tar.gz", hash = "sha256:69366b5427f73a406b43acb52f3202872f3760489df3bd1342896b33ad8fcb37", size = 88004, upload-time = "2026-11-13T07:21:00.619Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/9e/8217a92faee46a4a1e61e290eaa0c1ab69a6b5c49e900d124b3abedaf1ca/carla_driver_interface-2.6.1.tar.gz", hash = "sha256:b33789aa6c9d9eccb089d3d8930a770b7224c516c27449ab81f38480c638c694", size = 88219, upload-time = "2026-12-01T02:47:59.789Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/e7/9933b3bf0dc9be09adfa90244ab2fd15d03063556f814e96fcc3acfd7986/carla_driver_interface-2.5.0-py3-none-any.whl", hash = "sha256:f0736d254d922ed7b170ec9b8f1013c278d6350e9aff3bae010cfd688ea5562e", size = 96444, upload-time = "2026-11-13T07:20:59.146Z" },
+    { url = "https://files.pythonhosted.org/packages/45/30/344652cda0d8f9ade29e102ea2385b486398be6df9f99bbf1f4f2be6edcf/carla_driver_interface-2.6.1-py3-none-any.whl", hash = "sha256:e8a5aacfbf57e80b8d46bc8b736bb36fc4b9af6ee17be3ced86e6e07b56638f8", size = 96660, upload-time = "2026-12-01T02:47:58.692Z" },
 ]
 
 [[package]]
@@ -2669,13 +2708,13 @@ wheels = [
 
 [[package]]
 name = "simple-lanelet2"
-version = "1.3.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/93/52/d69043ec0f43f95635c35cd0fe8c5c382a1fe3e44325d5112de70b823de9/simple_lanelet2-1.3.0.tar.gz", hash = "sha256:3f72277df82c59e99ff12ffee2f9a4e26847c638504634c8ab330c1139189480", size = 324828, upload-time = "2026-10-28T06:20:48.511Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/51/ddd56cc481aa3c3876349828c17ce6a23a77bf1e488616ac5a4fa1c32f35/simple_lanelet2-1.4.0.tar.gz", hash = "sha256:ebb4ddc5ccb24e941828d1f95ec71e9dbda21e5136416f3ca663a0ef62a0a742", size = 328921, upload-time = "2026-12-04T06:27:03.19Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/f2/33fa3d20f3b0fa172f142c28c0624d140f702a674709c33f2a06d5d694f0/simple_lanelet2-1.3.0-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:37937194b19cabf500e07c17eaf745a098ff1b54670e420b668d7438fb2acff9", size = 986794, upload-time = "2026-10-28T06:20:42.733Z" },
-    { url = "https://files.pythonhosted.org/packages/ca/83/8a28a1a7e7a16c665f235de2af9a2544a4cc58d971bd2b3338aa4bd01ab6/simple_lanelet2-1.3.0-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:2df15d857fee8747ab9f9618b0b3a51ac707f12e9fed49793f5a7c542538932e", size = 1016689, upload-time = "2026-10-28T06:20:44.727Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/31/b7e0b1dbde7a2ad9a55ef0787a173aafff45bd4deefc52be679cd0758205/simple_lanelet2-1.3.0-cp39-abi3-win_amd64.whl", hash = "sha256:dcfeee41b69e6fd552fb7c17c468bc872240231c50390452fc9b2a790e42700e", size = 1009864, upload-time = "2026-10-28T06:20:47.033Z" },
+    { url = "https://files.pythonhosted.org/packages/26/46/6d972254bc610aac6263557ef4ef0c78096d84081de0a1188090bb3ac3a0/simple_lanelet2-1.4.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8ce2a4c22c1af3eae3a3137d3479631f91a33b8e0332c35ac1b05617db43fc96", size = 990445, upload-time = "2026-12-04T06:26:58.751Z" },
+    { url = "https://files.pythonhosted.org/packages/43/53/d7f47c4cb64ad7fc6c8d3546c189d289d81b14d34c34f2c44a0afd2bd4a6/simple_lanelet2-1.4.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:de597bbd3a91cac480403edace7ad07355f51594498e7947649cff3b85c6ca3e", size = 1020233, upload-time = "2026-12-04T06:27:00.331Z" },
+    { url = "https://files.pythonhosted.org/packages/02/4e/33f9f4ba07dcc923070a6127baf3d50685cc6a53d0adddb8418284d16999/simple_lanelet2-1.4.0-cp39-abi3-win_amd64.whl", hash = "sha256:13dbcf01a991ca518d5d59795f9add9e29fcafd0b30c6bb8952409b92978be8a", size = 1013845, upload-time = "2026-12-04T06:27:01.859Z" },
 ]
 
 [[package]]
@@ -2788,15 +2827,15 @@ wheels = [
 
 [[package]]
 name = "typesafe-carla"
-version = "0.8.7"
+version = "0.8.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typesafe-carla-toolchain" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/0b/36b1d79656425a4c8917714646b16da4c8039e61ae62c6e8fea73898f7ce/typesafe_carla-0.8.7.tar.gz", hash = "sha256:7e44b1a380248c69ce50e81f3dc7263dd65550c5b8f0f6c5638aa8e3da77bf7a", size = 733970, upload-time = "2026-11-05T16:36:03.364Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/d6/eac90ad6ff2b60da84ef392569a467a2f4de3416ba82cf4ad47d7ee7fa6d/typesafe_carla-0.8.15.tar.gz", hash = "sha256:b008cd1e98720d4128bba0864b927395236e4f8fb2edd13f56f200c2e34bc7fc", size = 741904, upload-time = "2026-12-02T13:45:49.02Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/06/04/3c089b2b920737d142d17f4903e5f98d4b61aa47d92c1635cefdc0874603/typesafe_carla-0.8.7-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:36bd268b51606626eddad2a95d87f06a6b25672fd3599cb96659864cf2cccabb", size = 17806401, upload-time = "2026-11-05T16:35:58.32Z" },
-    { url = "https://files.pythonhosted.org/packages/79/43/fc8faa6358bdb98eba9fa8c7687f4d3478712076f907c8cdcc4b7a57ce9d/typesafe_carla-0.8.7-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ffd4fdb334bdda3429821412213f6d174ffcc708e84cd0576fbf30929263e5e7", size = 18899482, upload-time = "2026-11-05T16:36:01.129Z" },
+    { url = "https://files.pythonhosted.org/packages/55/a3/42b75f45c699280c41298339c2ee9c010d7cd245233dda6b206f4cc070a6/typesafe_carla-0.8.15-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c60216b427b5df6056eff0beac0b2db26ea1239da8be7758f99015c73ebe3216", size = 17868879, upload-time = "2026-12-02T13:45:43.63Z" },
+    { url = "https://files.pythonhosted.org/packages/82/42/79403a973e2b13f7088964c44269f4be7adcc4a65fa1ca55a9e4ca72b118/typesafe_carla-0.8.15-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4d048c913c02ee6d41c872522bbbf7a6e45b044c19d3dc98c36039a09ddb6878", size = 18969051, upload-time = "2026-12-02T13:45:46.652Z" },
 ]
 
 [[package]]
@@ -3202,4 +3241,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/29/3a/a05bc57eadcd7e8e072d917888128e6d22e1203984afb21a8da3198982fe/websockets-17.4-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:868744c68e9342768888c7326604da2228c19bb6946aa46b5f9e1ac32ea8d40b", size = 218356, upload-time = "2026-10-30T15:10:31.432Z" },
     { url = "https://files.pythonhosted.org/packages/b2/49/eed86bfb8863093a82cbaa52c9159be1ce2374d5ace6fe1f8e8031567e7d/websockets-17.4-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:829bcaa90be8737c132d9515d6a466e8528e3b3d050d3f3466f36ea94d3beb48", size = 306838, upload-time = "2026-10-30T15:10:32.954Z" },
     { url = "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl", hash = "sha256:c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9", size = 212900, upload-time = "2026-10-30T15:10:34.482Z" },
+]
+
+[[package]]
+name = "z3-solver"
+version = "4.15.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8a/8e/0c8f17309549d2e5cde9a3ccefa6365437f1e7bafe71878eaf9478e47b18/z3_solver-4.15.4.0.tar.gz", hash = "sha256:928c29b58c4eb62106da51c1914f6a4a55d0441f8f48a81b9da07950434a8946", size = 5018600, upload-time = "2025-10-29T18:12:03.062Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/33/a3d5d2eaeb0f7b3174d57d405437eabb2075d4d50bd9ea0957696c435c7b/z3_solver-4.15.4.0-py3-none-macosx_13_0_arm64.whl", hash = "sha256:407e825cc9211f95ef46bdc8d151bf630e7ab2d62a21d24cd74c09cc5b73f3aa", size = 37052538, upload-time = "2025-10-29T18:11:46.233Z" },
+    { url = "https://files.pythonhosted.org/packages/47/84/fd7ffac1551cd9f8d44fe41358f738be670fc4c24dfd514fab503f2cf3e7/z3_solver-4.15.4.0-py3-none-macosx_13_0_x86_64.whl", hash = "sha256:00bd10c5a6a5f6112d3a9a810d0799227e52f76caa860dafa5e00966bb47eb13", size = 39807925, upload-time = "2025-10-29T18:11:49.81Z" },
+    { url = "https://files.pythonhosted.org/packages/21/c9/bb51a96af0091324c81b803f16c49f719f9f6ea0b0bb52200f5c97ec4892/z3_solver-4.15.4.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7e103a6f203f505b8b8b8e5c931cc407c95b61556512d4921c1ddc0b3f41b08e", size = 29268352, upload-time = "2025-10-29T18:11:53.032Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/2e/0b49f7e4e53817cfb09a0f6585012b782dfe0b666e8abefcb4fac0570606/z3_solver-4.15.4.0-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:62c7e9cbdd711932301f29919ad9158de9b2f58b4d281dd259bbcd0a2f408ba1", size = 27226534, upload-time = "2025-10-29T18:11:55.59Z" },
+    { url = "https://files.pythonhosted.org/packages/26/91/33de49538444d4aafbe47415c450c2f9abab1733e1226f276b496672f46c/z3_solver-4.15.4.0-py3-none-win32.whl", hash = "sha256:be3bc916545c96ffbf89e00d07104ff14f78336e55db069177a1bfbcc01b269d", size = 13191672, upload-time = "2025-10-29T18:11:58.424Z" },
+    { url = "https://files.pythonhosted.org/packages/03/d6/a0b135e4419df475177ae78fc93c422430b0fd8875649486f9a5989772e6/z3_solver-4.15.4.0-py3-none-win_amd64.whl", hash = "sha256:00e35b02632ed085ea8199fb230f6015e6fc40554a6680c097bd5f060e827431", size = 16259597, upload-time = "2025-10-29T18:12:01.14Z" },
 ]

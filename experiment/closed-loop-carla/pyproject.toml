@@ -5,8 +5,10 @@ description = "autoware_carla_scenario presets for closed-loop runs of AutoE2E i
 requires-python = ">=3.10,<3.15"
 dependencies = [
     # 28.3.3 declares driver cameras relative to the rear axle (#947), the rig
-    # origin the policy plans in.
-    "autoware-carla-scenario>=28.3.3",
+    # origin the policy plans in. 30.2.0 writes the trajectory log's `sensors`
+    # record, which says what drew a run's frames (autoware_carla_scenario#2763);
+    # Platform/pipelines/carla_scenario.py logs it with the result.
+    "autoware-carla-scenario>=30.2.0",
 ]
 
 [project.optional-dependencies]
