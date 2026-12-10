@@ -1,0 +1,68 @@
+# NodePool behind the Kueue carla-scenario-queue (flavor carla-scenario-flavor,
+# nodeLabels workload-type=carla-scenario, defined in kueue-config/kueue-objects.yaml).
+#
+# One GPU per case: a task of a closed-loop batch runs a CARLA server, which renders
+# through Vulkan, and the AutoE2E policy, which runs the model -- both on the task's
+# own GPU. CARLA ships for x86_64 alone, so this pool is amd64 only.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: carla-scenario
+spec:
+  disruption:
+    budgets:
+      - nodes: 10%
+    # A case takes minutes and a lost pod takes its cases with it, so a node is
+    # consolidated only once nothing runs on it.
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 5m
+  template:
+    metadata:
+      labels:
+        workload-type: carla-scenario
+    spec:
+      expireAfter: 456h
+      terminationGracePeriod: 1h
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: default
+      requirements:
+        - key: workload-type
+          operator: In
+          values: ["carla-scenario"]
+        # L4 (g6) and A10G (g5): CARLA needs a GPU with a display-class driver, and
+        # a task wants at least 8 vCPU for the server and the policy side by side.
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values:
+            [
+              "g6.2xlarge",
+              "g6.4xlarge",
+              "g6.8xlarge",
+              "g6.12xlarge",
+              "g6.16xlarge",
+              "gr6.4xlarge",
+              "gr6.8xlarge",
+              "g5.2xlarge",
+              "g5.4xlarge",
+              "g5.8xlarge",
+              "g5.12xlarge",
+            ]
+        # CARLA runs on x86_64 alone.
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        # On-demand only: a spot reclaim loses the cases the task was running, and a
+        # closed-loop case cannot be resumed mid-scenario.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+      taints:
+        - key: nvidia.com/gpu
+          effect: NoSchedule
+  limits:
+    cpu: "256"
+    memory: 1024Gi
+    nodes: "16"
+    nvidia.com/gpu: "16"
