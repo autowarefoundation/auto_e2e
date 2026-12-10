@@ -1,0 +1,53 @@
+# tt-metal 44d6650: avoid the dual-kernel ROW_MAJOR reshape for small DRAM destination pages on Blackhole (SYS-1419).
+# Root fix for the ETH-dispatch hang of logs/meteor/hangfix/ETH_DISPATCH_HANG_ISSUE.md. Apply with: git -C tt-metal apply <this>
+# (Applied to the workspace tt-metal tree on 2026-10-10 and carried by every image built since; the image verify step checks for it). Override: TT_METAL_RESHAPE_RM_DUAL_DRAM_MIN_PAGE_BYTES=<bytes> (0 = old behaviour).
+--- a/ttnn/cpp/ttnn/operations/data_movement/reshape_view/device/reshape_rm_program_factory.cpp	2026-10-10 09:31:29.732524814 +0000
++++ b/ttnn/cpp/ttnn/operations/data_movement/reshape_view/device/reshape_rm_program_factory.cpp	2026-10-10 10:05:49.865294200 +0000
+@@ -5,6 +5,7 @@
+ #include "ttnn/operations/data_movement/reshape_view/device/reshape_row_major_program_factory.hpp"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ 
+ #include <tt-metalium/hal.hpp>
+ #include <tt-metalium/host_api.hpp>
+@@ -33,6 +34,26 @@
+ // wide destinations stop fitting in L1.
+ constexpr uint32_t small_dest_write_slots = 8;
+ 
++// Blackhole SYS-1419: the DRAM arbiter can drop requests when both NOCs issue requests to the same DRAM endpoint at
++// a high rate (tests/tt_metal/tt_metal/api/test_dram.cpp, DISABLED_TensixLoopDRAMReadSingleCoreBothProcessors). The
++// dual-kernel split below has the reader- and writer-config instances (one per NOC) each write destination pages to
++// interleaved DRAM; with small destination pages that is a stream of small DRAM writes from both NOCs. Measured on
++// a p150 (ETH dispatch, 12x10, one traced reshape of a bf16 ROW_MAJOR [1, 1, 800, 48000] replayed back to back):
++// 192 B destination pages deadlock at replay 363, 384 B at replay 162; 512 B, 1 KB and 4 KB pages ran 20,000 replays
++// clean (WORKER dispatch: 192 B clean for 3,000). Below this destination page size the single-kernel path is used for
++// DRAM destinations (4 KB: a margin over the largest failing size).
++// TT_METAL_RESHAPE_RM_DUAL_DRAM_MIN_PAGE_BYTES overrides it (0 restores the old behaviour).
++constexpr uint32_t dual_kernel_min_dram_dest_page_bytes_default = 4096;
++
++uint32_t dual_kernel_min_dram_dest_page_bytes() {
++    static const uint32_t value = [] {
++        const char* env = std::getenv("TT_METAL_RESHAPE_RM_DUAL_DRAM_MIN_PAGE_BYTES");
++        return env != nullptr ? static_cast<uint32_t>(std::strtoul(env, nullptr, 10))
++                              : dual_kernel_min_dram_dest_page_bytes_default;
++    }();
++    return value;
++}
++
+ // Kept local (not a shared header): Quasar's factory is an intentional mirror of this
+ // file; a cross-op helper would only dedupe ~30 lines and add CMake/packaging coupling.
+ // Non-clean dest staging uses a multi-slot L1 ring. Cap slots by per-core L1 budget so
+@@ -124,7 +145,11 @@
+     // Avoid dual-kernel when dest writes are too small for DRAM (Blackhole SYS-1419 / #50191).
+     // Only dest alignment matters: source alignment selects the clean-vs-staging read path
+     // but doesn't affect the size of writes hitting DRAM.
+-    const bool can_use_dual_kernel = pages_divisible && (dest_noc_aligned || !dst_buffer->is_dram());
++    // ... and avoid it for small DRAM destination pages from both NOCs on Blackhole (SYS-1419, see above).
++    const bool small_dram_dest_writes = dst_buffer->is_dram() && device->arch() == tt::ARCH::BLACKHOLE &&
++                                        dest_page_size_bytes < dual_kernel_min_dram_dest_page_bytes();
++    const bool can_use_dual_kernel =
++        pages_divisible && (dest_noc_aligned || !dst_buffer->is_dram()) && !small_dram_dest_writes;
+ 
+     const uint32_t num_dest_write_slots = choose_num_dest_write_slots(
+         *device, pages_noc_aligned, can_use_dual_kernel, scratch_size0, dest_slot_size_bytes);
