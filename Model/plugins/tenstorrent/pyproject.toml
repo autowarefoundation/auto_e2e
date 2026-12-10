@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autoe2e-tenstorrent"
+version = "0.2.0"
+description = "Tenstorrent Blackhole (p150) inference backend and client for AutoE2E Reactive v1.0"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+native = [
+    "torch>=2.4",
+    "huggingface_hub>=0.24",
+    "opencv-python-headless>=4.8",
+]
+server = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["tt_autoe2e*"]
