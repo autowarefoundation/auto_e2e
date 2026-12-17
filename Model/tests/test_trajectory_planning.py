@@ -502,6 +502,27 @@ class TestPlannerLossContract:
         gru_out["loss"].backward()
         assert bev_spatial.grad is not None and bev_spatial.grad.abs().max() > 0
 
+    def test_compute_planner_loss_and_trajectory_contract(self, device):
+        torch.manual_seed(0)
+        vis_hist = torch.randn(2, 896, device=device)
+        ego = torch.randn(2, 256, device=device)
+        target = torch.randn(2, 128, device=device)
+
+        flow = FlowMatchingPlanner(embed_dim=256, num_inference_steps=2).to(device)
+        bev = torch.randn(2, 256, 8, 8, device=device)
+        loss_dict, trajectory = flow.compute_planner_loss_and_trajectory(
+            bev, vis_hist, ego, target,
+        )
+        assert trajectory is None
+        assert set(loss_dict.keys()) == {"loss", "velocity_mse"}
+
+        gru = GRUPlanner(embed_dim=256).to(device)
+        loss_dict, trajectory = gru.compute_planner_loss_and_trajectory(
+            bev, vis_hist, ego, target,
+        )
+        assert trajectory.shape == (2, 128)
+        assert torch.allclose(loss_dict["loss"], F.smooth_l1_loss(trajectory, target))
+
     def test_autoe2e_return_planner_loss_for_flow_matching(
         self, build_mock_model, device, monkeypatch,
     ):

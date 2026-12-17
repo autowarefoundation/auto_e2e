@@ -64,3 +64,34 @@ class BasePlanner(nn.Module, ABC):
     ):
         """Training: return a dict of scalar losses with at least ``"loss"``."""
         raise NotImplementedError
+
+    def compute_planner_loss_and_trajectory(
+        self,
+        bev_features,
+        visual_history,
+        egomotion_history,
+        trajectory_target,
+        *,
+        loss_fn=None,
+        reasoning_latent=None,
+        reasoning_horizon_tokens=None,
+        **kwargs,
+    ):
+        """Training: return ``(loss_dict, trajectory)``.
+
+        ``trajectory`` is the rollout the loss was computed on, or ``None``
+        when the objective does not produce one (for example flow matching).
+        Planners that already roll out a trajectory override this method so
+        the caller does not run a second forward pass.
+        """
+        loss_dict = self.compute_planner_loss(
+            bev_features,
+            visual_history,
+            egomotion_history,
+            trajectory_target,
+            loss_fn=loss_fn,
+            reasoning_latent=reasoning_latent,
+            reasoning_horizon_tokens=reasoning_horizon_tokens,
+            **kwargs,
+        )
+        return loss_dict, None

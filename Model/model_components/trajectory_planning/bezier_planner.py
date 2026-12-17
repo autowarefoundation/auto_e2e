@@ -166,7 +166,7 @@ class BezierPlanner(BasePlanner):
         )
         return trajectory
 
-    def _compute_loss_and_trajectory(
+    def compute_planner_loss_and_trajectory(
         self,
         bev_features,
         visual_history,
@@ -202,7 +202,7 @@ class BezierPlanner(BasePlanner):
         **kwargs,
     ):
         """Compute trajectory imitation loss on the Bezier rollout."""
-        loss_dict, _ = self._compute_loss_and_trajectory(
+        loss_dict, _ = self.compute_planner_loss_and_trajectory(
             bev_features,
             visual_history,
             egomotion_history,

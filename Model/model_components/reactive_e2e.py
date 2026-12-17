@@ -1600,21 +1600,8 @@ class ReactiveE2E(nn.Module):
 
         # --- Trajectory Prediction ---
         if return_planner_loss:
-            if hasattr(self.TrajectoryPlanner, "_compute_loss_and_trajectory"):
-                planner_loss, trajectory = (
-                    self.TrajectoryPlanner._compute_loss_and_trajectory(
-                        planner_features,
-                        visual_ctx,
-                        ego_ctx,
-                        trajectory_target,
-                        loss_fn=planner_loss_fn,
-                        reasoning_latent=reasoning_latent,
-                        reasoning_horizon_tokens=reasoning_horizon_tokens,
-                        **kwargs,
-                    )
-                )
-            else:
-                planner_loss = self.TrajectoryPlanner.compute_planner_loss(
+            planner_loss, trajectory = (
+                self.TrajectoryPlanner.compute_planner_loss_and_trajectory(
                     planner_features,
                     visual_ctx,
                     ego_ctx,
@@ -1624,6 +1611,8 @@ class ReactiveE2E(nn.Module):
                     reasoning_horizon_tokens=reasoning_horizon_tokens,
                     **kwargs,
                 )
+            )
+            if trajectory is None:
                 trajectory = planner_features.new_zeros((B, 0))
             aux_outputs["planner_loss"] = planner_loss
         else:

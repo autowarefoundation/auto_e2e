@@ -139,7 +139,7 @@ class GRUPlanner(BasePlanner):
             controls.append(self.control_head(hidden.squeeze(0)))
         return torch.cat(controls, dim=1)
 
-    def _compute_loss_and_trajectory(
+    def compute_planner_loss_and_trajectory(
         self,
         bev_features: torch.Tensor,
         visual_history: torch.Tensor,
@@ -175,7 +175,7 @@ class GRUPlanner(BasePlanner):
         **kwargs,
     ) -> dict[str, torch.Tensor]:
         """Compute trajectory imitation loss on the GRU rollout."""
-        loss_dict, _ = self._compute_loss_and_trajectory(
+        loss_dict, _ = self.compute_planner_loss_and_trajectory(
             bev_features,
             visual_history,
             egomotion_history,
