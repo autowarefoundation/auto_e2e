@@ -6,7 +6,7 @@ AutoE2E drives the ego of both simulators through one contract -- alpasim's
 writes that choice's driver config, from one rig description and for one policy::
 
     python tools/driver_preset.py carla   nuplan       > autoe2e_nuplan.yaml
-    python tools/driver_preset.py alpasim nuplan_nurec --out-dir conf
+    python tools/driver_preset.py alpasim nuplan_nurec > autoe2e_nuplan_alpasim.yaml
 
 Both name ``acs_autoe2e.policy:AutoE2EPolicy`` and place one rig: the cameras of
 the dataset profile, at their mounts, each spanning its own angular field of view.
@@ -15,16 +15,14 @@ The two differ only in what each simulator needs said:
 * **carla** writes the ACS ``driver=<name>`` preset (:mod:`.acs_preset`): CARLA
   mounts a camera relative to the vehicle actor in a left-handed frame, so the
   mount is mirrored and the rear-axle offset applied.
-* **alpasim** writes the wizard's ``driver=<name>`` group, which runs the policy
-  as alpasim's driver *service* over the same contract
-  (``carla-driver-interface alpasim wizard-config``), and redefines the scene's
-  cameras as the rig's through ``runtime.extra_cameras``. The ids must be the
-  scene's own, which is what the ``nuplan_nurec`` profile is: ``nuplan`` renamed
-  onto the NuRec cameras, with the same geometry.
+* **alpasim** writes the driver file of ACS's ``scenario-alpasim``, which runs the
+  policy as alpasim's driver *service* over the same contract: what its image
+  needs, the checkpoint, and the scene's cameras redefined as the rig's through
+  ``runtime.extra_cameras``. The ids must be the scene's own, which is what the
+  ``nuplan_nurec`` profile is: ``nuplan`` renamed onto the NuRec cameras, with the
+  same geometry.
 
-The alpasim side needs an image that serves the policy; build one with
-``carla-driver-interface alpasim build-image`` (``--image`` names it here). The
-in-process plugin (``alpasim_autoe2e``) is a separate driver and is not affected:
+The in-process plugin (``alpasim_autoe2e``) is a separate driver and is not affected:
 this is the gRPC path, which lets one policy serve both simulators.
 """
 
@@ -44,8 +42,8 @@ from acs_autoe2e.rig import dataset_profile  # noqa: E402
 from acs_preset import (  # noqa: E402
     DEFAULT_VEHICLE,
     DEFAULT_WHEELBASE_M,
-    body_rpy,
-    horizontal_fov_deg,
+    body_rpy,  # noqa: F401  (tests/test_driver_preset.py)
+    horizontal_fov_deg,  # noqa: F401  (tests/test_driver_preset.py)
     preset_yaml,
 )
 
@@ -54,12 +52,17 @@ POLICY = "acs_autoe2e.policy:AutoE2EPolicy"
 
 SIMULATORS = ("carla", "alpasim")
 
-DEFAULT_IMAGE = "autoe2e-driver:latest"
-DEFAULT_CHECKPOINT = "/mnt/drivers/autoe2e/checkpoint.pt"
 MODEL_ROOT = "/opt/autoe2e/Model"
-"""Where the driver image holds ``Model/``; the policy imports it from there."""
-DRIVERS_VOLUME = "${defines.drivers}:/mnt/drivers"
-"""AlpaSim's own mount of its drivers directory, where the checkpoint is."""
+"""Where the driver container has ``Model/``; the policy imports it from there."""
+CHECKPOINT = "/opt/autoe2e/nuplan-epoch-5.pt"
+CHECKPOINT_URL = (
+    "https://huggingface.co/AutowareFoundation/auto_e2e/resolve/main/"
+    "models/nuplan-epoch-5/checkpoint.pt"
+)
+CHECKPOINT_SHA256 = "ca8b43d7a777d6fd9195bb253d1452f3cd645f7aab3bd0e36b1f74ffb31df29b"
+"""The one ``experiment/closed-loop/config.env`` pins."""
+TORCHVISION = "torchvision==0.22.1"
+"""The release for ``requirements.txt``'s torch, which does not pin it itself."""
 WARMUP_US = 7_000_000
 """The ego follows the recording this long, as with the in-process plugin: the
 model needs 6.4 s of egomotion and 3.5 s of frames before it can plan."""
@@ -68,45 +71,12 @@ CAMERA_INTERVAL_US = 100_000
 """The ego is driven at 10 Hz; the model takes every fifth frame (500 ms apart)."""
 
 
-def alpasim_cameras(profile) -> tuple[list, list]:
-    """The scene's cameras redefined as the profile's, for alpasim's renderer.
-
-    One :class:`CameraOverride` and one :class:`PinholeCamera` per camera: the
-    first gives the rendered image its size and rate, the second its pose and
-    angular field of view, in the rig frame alpasim reads (x forward, y left,
-    z up; right-handed).
-    """
-    from carla_driver_interface.alpasim import CameraOverride, PinholeCamera
-
-    overrides, pinholes = [], []
-    for camera in profile.cameras:
-        width, height = camera.image_size_wh
-        roll, pitch, yaw = body_rpy(camera.camera_to_reference)
-        overrides.append(
-            CameraOverride(
-                logical_id=camera.logical_id,
-                width=int(width),
-                height=int(height),
-                frame_interval_us=CAMERA_INTERVAL_US,
-            )
-        )
-        pinholes.append(
-            PinholeCamera(
-                logical_id=camera.logical_id,
-                hfov_deg=horizontal_fov_deg(camera.intrinsic, width),
-                position_m=(
-                    float(camera.camera_to_reference[0, 3]),
-                    float(camera.camera_to_reference[1, 3]),
-                    float(camera.camera_to_reference[2, 3]),
-                ),
-                rpy_deg=(
-                    float(np.degrees(roll)),
-                    float(np.degrees(pitch)),
-                    float(np.degrees(yaw)),
-                ),
-            )
-        )
-    return overrides, pinholes
+def _pin(package: str) -> str:
+    """``requirements.txt``'s line for *package*."""
+    requirements = Path(__file__).resolve().parents[4] / "requirements.txt"
+    line, = [text for text in requirements.read_text(encoding="utf-8").splitlines()
+             if text.startswith(f"{package}==")]
+    return line.strip()
 
 
 def exact_extra_cameras(profile) -> list[dict]:
@@ -139,74 +109,57 @@ def exact_extra_cameras(profile) -> list[dict]:
     )
 
 
-def alpasim_preset(
-    rig: str,
-    out_dir: Path,
-    *,
-    name: str | None = None,
-    image: str = DEFAULT_IMAGE,
-    checkpoint: str = DEFAULT_CHECKPOINT,
-    model_root: str | None = None,
-) -> list[Path]:
-    """Write the wizard's ``driver=<name>`` group, and return the files written."""
+def alpasim_driver_file(rig: str, *, checkpoint: str = CHECKPOINT) -> str:
+    """The driver file ACS's ``scenario-alpasim`` reads: image, checkpoint, cameras."""
     import yaml
-    from carla_driver_interface.alpasim import WizardDriverConfig, write_wizard_config
 
     profile = dataset_profile(rig)
-    name = name or f"autoe2e_{profile.name}"
-    overrides, pinholes = alpasim_cameras(profile)
-    volumes = [DRIVERS_VOLUME]
-    if model_root:
-        volumes.append(f"{model_root}:{MODEL_ROOT}:ro")
-    written = write_wizard_config(
-        WizardDriverConfig(
-            name=name,
-            image=image,
-            policy=POLICY,
-            # The policy finds its cameras by the rig's ids, which are the scene's here.
-            policy_args={"checkpoint_path": checkpoint, "rig": rig},
-            volumes=volumes,
-            environment={
-                "AUTOE2E_MODEL_ROOT": MODEL_ROOT,
-                "PYTHONPATH": f"{MODEL_ROOT}/plugins/carla_driver",
+    document = {
+        "policy": POLICY,
+        # The policy finds its cameras by the rig's ids, which are the scene's here.
+        "policy_args": {"checkpoint_path": checkpoint, "rig": rig},
+        "install": [_pin(name) for name in ("torch", "timm", "numpy", "scipy", "pillow")] + [TORCHVISION],
+        # Relative to the file, in Model/plugins/carla_driver: Model/ itself.
+        "mounts": [f"../..:{MODEL_ROOT}:ro"],
+        "environment": {
+            "AUTOE2E_MODEL_ROOT": MODEL_ROOT,
+            "PYTHONPATH": f"{MODEL_ROOT}/plugins/carla_driver",
+        },
+        "files": {CHECKPOINT: {"url": CHECKPOINT_URL, "sha256": CHECKPOINT_SHA256}},
+        "runtime": {
+            "simulation_config": {
+                "force_gt_duration_us": WARMUP_US,
+                "skip_driver_during_force_gt": True,
+                # The hood mask is the recorded vehicle's, for its own cameras.
+                "ego_mask_rig_config_id": None,
+                "cameras": [
+                    {
+                        "logical_id": camera.logical_id,
+                        "width": int(camera.image_size_wh[0]),
+                        "height": int(camera.image_size_wh[1]),
+                        "frame_interval_us": CAMERA_INTERVAL_US,
+                        "shutter_duration_us": 30_000,
+                    }
+                    for camera in profile.cameras
+                ],
             },
-            cameras=overrides,
-            pinholes=pinholes,
-        ),
-        out_dir,
+            # Through JSON: numpy scalars are floats to it, but not to yaml.safe_dump.
+            "extra_cameras": json.loads(json.dumps(exact_extra_cameras(profile))),
+        },
+    }
+    return (
+        f"# AutoE2E driving the {profile.name} rig in AlpaSim, for ACS's scenario-alpasim:\n"
+        "#   uvx --from autoware-carla-scenario scenario-alpasim <this file>\n"
+        "# Generated by Model/plugins/carla_driver/tools/driver_preset.py; do not edit.\n"
+        + yaml.safe_dump(document, sort_keys=False)
     )
-    # The generated extra_cameras are a hfov's: square pixels, centred principal
-    # point. Replace them with the profile's own, which is what the model projects.
-    service, = [path for path in written if path.name.endswith("_service.yaml")]
-    document = yaml.safe_load(service.read_text(encoding="utf-8"))
-    # Through JSON: the entries carry numpy scalars, which are floats to Python and
-    # to JSON but not to yaml.safe_dump, which looks the type up exactly.
-    document["runtime"]["extra_cameras"] = json.loads(
-        json.dumps(exact_extra_cameras(profile))
-    )
-    document["runtime"]["simulation_config"].update(
-        force_gt_duration_us=WARMUP_US, skip_driver_during_force_gt=True
-    )
-    service.write_text(
-        f"# @package _global_\n"
-        f"# AutoE2E driving the ego with the {profile.name} rig, generated by\n"
-        f"# Model/plugins/carla_driver/tools/driver_preset.py in autowarefoundation/auto_e2e.\n"
-        f"# The same policy and the same rig as the ACS preset of this profile.\n"
-        + yaml.safe_dump(document, sort_keys=False),
-        encoding="utf-8",
-    )
-    return written
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("simulator", choices=SIMULATORS, help="which simulator runs it")
     parser.add_argument("rig", help="a shipped profile (nuplan, nuplan_nurec, ...) or a file")
-    parser.add_argument("--name", help="the driver config's name; default autoe2e_<profile>")
-    parser.add_argument("--out-dir", type=Path, help="alpasim: where to write the group")
-    parser.add_argument("--image", default=DEFAULT_IMAGE, help="alpasim: the driver image")
-    parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT, help="in the container")
-    parser.add_argument("--model-root", help="alpasim: host Model/ to mount into the image")
+    parser.add_argument("--checkpoint", default=CHECKPOINT, help="alpasim: in the container, or MOCK")
     parser.add_argument("--vehicle", default=DEFAULT_VEHICLE, help="carla: the ego actor")
     parser.add_argument("--wheelbase", type=float, default=DEFAULT_WHEELBASE_M)
     parser.add_argument(
@@ -238,17 +191,7 @@ def main() -> None:
         )
         return
 
-    if args.out_dir is None:
-        parser.error("alpasim writes a config group: give --out-dir")
-    for path in alpasim_preset(
-        args.rig,
-        args.out_dir,
-        name=args.name,
-        image=args.image,
-        checkpoint=args.checkpoint,
-        model_root=args.model_root,
-    ):
-        print(path)
+    sys.stdout.write(alpasim_driver_file(args.rig, checkpoint=args.checkpoint))
 
 
 if __name__ == "__main__":

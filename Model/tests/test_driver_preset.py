@@ -47,14 +47,8 @@ def carla_preset() -> dict:
 
 
 @pytest.fixture(scope="module")
-def alpasim_preset(tmp_path_factory: pytest.TempPathFactory) -> dict:
-    out = tmp_path_factory.mktemp("alpasim")
-    written = driver_preset.alpasim_preset(ALPASIM_RIG, out, model_root="/host/Model")
-    return {
-        path.stem.replace(f"autoe2e_{ALPASIM_RIG}", "").lstrip("_") or "group":
-        yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in written
-    }
+def alpasim_preset() -> dict:
+    return yaml.safe_load(driver_preset.alpasim_driver_file(ALPASIM_RIG))
 
 
 # -- the two profiles are one rig -------------------------------------------
@@ -74,18 +68,10 @@ def test_the_two_profiles_are_the_same_rig_under_two_names() -> None:
 
 
 def test_both_simulators_run_one_policy(carla_preset: dict, alpasim_preset: dict) -> None:
-    assert alpasim_preset["group"]["policy"] == driver_preset.POLICY
-    command = " ".join(alpasim_preset["service"]["services"]["driver"]["command"])
-    assert f"--policy {driver_preset.POLICY}" in command
+    assert alpasim_preset["policy"] == driver_preset.POLICY
     # ACS dials the policy rather than starting it, so the preset names no policy;
     # the comment that tells you how to start it does.
     assert carla_preset["driver"]["policy_timestep_s"] == 0.1
-
-
-def test_the_alpasim_driver_is_served_in_alpasim_mode(alpasim_preset: dict) -> None:
-    command = alpasim_preset["service"]["services"]["driver"]["command"]
-    assert any("serve --mode alpasim" in part for part in command)
-    assert any("{port}" in part for part in command), "the wizard fills the port in"
 
 
 # -- one rig, whichever simulator -------------------------------------------
@@ -98,7 +84,7 @@ def _carla_cameras(preset: dict) -> dict[str, dict]:
 def _alpasim_cameras(preset: dict) -> dict[str, dict]:
     return {
         camera["logical_id"]: camera
-        for camera in preset["service"]["runtime"]["extra_cameras"]
+        for camera in preset["runtime"]["extra_cameras"]
     }
 
 
@@ -180,7 +166,7 @@ def test_the_alpasim_entries_are_the_plugins_own(alpasim_preset: dict) -> None:
             for camera in profile.cameras
         ]
     })))
-    assert alpasim_preset["service"]["runtime"]["extra_cameras"] == expected
+    assert alpasim_preset["runtime"]["extra_cameras"] == expected
 
 
 def test_both_render_at_the_rate_the_policy_drives_at(
@@ -189,47 +175,36 @@ def test_both_render_at_the_rate_the_policy_drives_at(
     """10 Hz: the model takes every fifth frame, 500 ms apart."""
     for camera in carla_preset["driver"]["cameras"]:
         assert camera["fps"] == pytest.approx(10.0)
-    for camera in alpasim_preset["service"]["runtime"]["simulation_config"]["cameras"]:
+    for camera in alpasim_preset["runtime"]["simulation_config"]["cameras"]:
         assert camera["frame_interval_us"] == driver_preset.CAMERA_INTERVAL_US == 100_000
 
 
-# -- the config group -------------------------------------------------------
-
-
-def test_the_alpasim_group_is_selected_as_driver(alpasim_preset: dict) -> None:
-    group = alpasim_preset["group"]
-    assert group["defaults"][0] == f"autoe2e_{ALPASIM_RIG}_service"
-    assert group["policy_args"]["checkpoint_path"] == driver_preset.DEFAULT_CHECKPOINT
-
-
-def test_the_driver_image_can_reach_the_model(alpasim_preset: dict) -> None:
-    service = alpasim_preset["service"]["services"]["driver"]
-    assert f"AUTOE2E_MODEL_ROOT={driver_preset.MODEL_ROOT}" in service["environments"]
-    assert any(
-        volume.startswith("/host/Model:") and driver_preset.MODEL_ROOT in volume
-        for volume in service["volumes"]
-    )
-
-
-def test_the_driver_can_import_the_policy_and_read_the_checkpoint(
-    alpasim_preset: dict,
-) -> None:
-    service = alpasim_preset["service"]["services"]["driver"]
-    assert f"PYTHONPATH={driver_preset.MODEL_ROOT}/plugins/carla_driver" in service["environments"]
-    assert "${defines.drivers}:/mnt/drivers" in service["volumes"]
-    assert driver_preset.DEFAULT_CHECKPOINT.startswith("/mnt/drivers/")
+# -- the driver file ---------------------------------------------------------
 
 
 def test_the_policy_looks_for_the_cameras_alpasim_renders(alpasim_preset: dict) -> None:
     """The policy's default rig names the CARLA cameras, which no NuRec scene has."""
-    rig = alpasim_preset["group"]["policy_args"]["rig"]
+    rig = alpasim_preset["policy_args"]["rig"]
     assert set(dataset_profile(rig).logical_ids) == set(_alpasim_cameras(alpasim_preset))
-    command = " ".join(alpasim_preset["service"]["services"]["driver"]["command"])
-    assert f'rig="{rig}"' in command
+
+
+def test_the_container_has_the_code_and_the_checkpoint(alpasim_preset: dict) -> None:
+    mount, = alpasim_preset["mounts"]
+    host, container, _ = mount.split(":")
+    assert (_PLUGIN_DIR / host).resolve() == _PLUGIN_DIR.parents[1], "Model/, from the file"
+    environment = alpasim_preset["environment"]
+    assert environment["AUTOE2E_MODEL_ROOT"] == container
+    assert environment["PYTHONPATH"] == f"{container}/plugins/carla_driver"
+    assert alpasim_preset["policy_args"]["checkpoint_path"] in alpasim_preset["files"]
+
+
+def test_the_checkpoint_is_the_one_the_experiment_pins() -> None:
+    config = Path(__file__).resolve().parents[2] / "experiment" / "closed-loop" / "config.env"
+    assert driver_preset.CHECKPOINT_SHA256 in config.read_text(encoding="utf-8")
 
 
 def test_alpasim_fills_the_history_before_the_policy_drives(alpasim_preset: dict) -> None:
-    simulation = alpasim_preset["service"]["runtime"]["simulation_config"]
+    simulation = alpasim_preset["runtime"]["simulation_config"]
     assert simulation["force_gt_duration_us"] >= 6_400_000
     assert simulation["skip_driver_during_force_gt"] is True
 
@@ -250,12 +225,6 @@ def test_a_simulator_the_tool_does_not_know_is_refused() -> None:
     assert "invalid choice" in done.stderr
 
 
-def test_alpasim_needs_somewhere_to_write_its_group() -> None:
-    done = _run("alpasim", "nuplan_nurec")
-    assert done.returncode != 0
-    assert "--out-dir" in done.stderr
-
-
 def test_the_carla_preset_is_what_the_acs_package_ships() -> None:
     """The tool and the committed preset must not drift apart."""
     shipped = (
@@ -265,4 +234,11 @@ def test_the_carla_preset_is_what_the_acs_package_ships() -> None:
     )
     done = _run("carla", "nuplan")
     assert done.returncode == 0, done.stderr
+    assert done.stdout == shipped.read_text(encoding="utf-8")
+
+
+def test_the_alpasim_driver_file_is_what_the_tool_writes() -> None:
+    done = _run("alpasim", "nuplan_nurec")
+    assert done.returncode == 0, done.stderr
+    shipped = _PLUGIN_DIR / "autoe2e_nuplan_alpasim.yaml"
     assert done.stdout == shipped.read_text(encoding="utf-8")
