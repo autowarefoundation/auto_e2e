@@ -211,6 +211,29 @@ def test_the_driver_image_can_reach_the_model(alpasim_preset: dict) -> None:
     )
 
 
+def test_the_driver_can_import_the_policy_and_read_the_checkpoint(
+    alpasim_preset: dict,
+) -> None:
+    service = alpasim_preset["service"]["services"]["driver"]
+    assert f"PYTHONPATH={driver_preset.MODEL_ROOT}/plugins/carla_driver" in service["environments"]
+    assert "${defines.drivers}:/mnt/drivers" in service["volumes"]
+    assert driver_preset.DEFAULT_CHECKPOINT.startswith("/mnt/drivers/")
+
+
+def test_the_policy_looks_for_the_cameras_alpasim_renders(alpasim_preset: dict) -> None:
+    """The policy's default rig names the CARLA cameras, which no NuRec scene has."""
+    rig = alpasim_preset["group"]["policy_args"]["rig"]
+    assert set(dataset_profile(rig).logical_ids) == set(_alpasim_cameras(alpasim_preset))
+    command = " ".join(alpasim_preset["service"]["services"]["driver"]["command"])
+    assert f'rig="{rig}"' in command
+
+
+def test_alpasim_fills_the_history_before_the_policy_drives(alpasim_preset: dict) -> None:
+    simulation = alpasim_preset["service"]["runtime"]["simulation_config"]
+    assert simulation["force_gt_duration_us"] >= 6_400_000
+    assert simulation["skip_driver_during_force_gt"] is True
+
+
 # -- the command line -------------------------------------------------------
 
 

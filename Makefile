@@ -57,6 +57,9 @@ ci: lint typecheck test ## exactly what CI runs
 benchmark: ## speed benchmark
 	cd Model/speed_benchmark && python speed_benchmark.py
 
+alpasim: ## drive an AlpaSim scene, set up on first use (needs a GPU, docker, HF_TOKEN; MOCK=1: no model)
+	bash experiment/closed-loop/run_policy.sh $(if $(MOCK),--mock) $(ARGS)
+
 help: ## list available targets
 	@echo "Getting started (activate your virtualenv first — targets use the active python/pip):"
 	@echo "  make setup-local                  install everything for local dev (CPU torch wheels)"
@@ -70,4 +73,4 @@ help: ## list available targets
 	@echo ""
 	@echo "Defaults: TORCH_CHANNEL=$(TORCH_CHANNEL) (cpu | cu118 | cu126 | cu128 | ...), SUITE=$(SUITE) (all | map | integration), PYTEST='$(PYTEST)'"
 
-.PHONY: setup setup-map setup-local deps deps-map lint typecheck test test-local test-local-all test-local-map test-local-integration ci benchmark help
+.PHONY: setup setup-map setup-local deps deps-map lint typecheck test test-local test-local-all test-local-map test-local-integration ci benchmark alpasim help

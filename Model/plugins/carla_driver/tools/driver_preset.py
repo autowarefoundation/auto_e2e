@@ -58,6 +58,11 @@ DEFAULT_IMAGE = "autoe2e-driver:latest"
 DEFAULT_CHECKPOINT = "/mnt/drivers/autoe2e/checkpoint.pt"
 MODEL_ROOT = "/opt/autoe2e/Model"
 """Where the driver image holds ``Model/``; the policy imports it from there."""
+DRIVERS_VOLUME = "${defines.drivers}:/mnt/drivers"
+"""AlpaSim's own mount of its drivers directory, where the checkpoint is."""
+WARMUP_US = 7_000_000
+"""The ego follows the recording this long, as with the in-process plugin: the
+model needs 6.4 s of egomotion and 3.5 s of frames before it can plan."""
 
 CAMERA_INTERVAL_US = 100_000
 """The ego is driven at 10 Hz; the model takes every fifth frame (500 ms apart)."""
@@ -150,15 +155,21 @@ def alpasim_preset(
     profile = dataset_profile(rig)
     name = name or f"autoe2e_{profile.name}"
     overrides, pinholes = alpasim_cameras(profile)
-    volumes = [f"{model_root}:{MODEL_ROOT}:ro"] if model_root else []
+    volumes = [DRIVERS_VOLUME]
+    if model_root:
+        volumes.append(f"{model_root}:{MODEL_ROOT}:ro")
     written = write_wizard_config(
         WizardDriverConfig(
             name=name,
             image=image,
             policy=POLICY,
-            policy_args={"checkpoint_path": checkpoint},
+            # The policy finds its cameras by the rig's ids, which are the scene's here.
+            policy_args={"checkpoint_path": checkpoint, "rig": rig},
             volumes=volumes,
-            environment={"AUTOE2E_MODEL_ROOT": MODEL_ROOT},
+            environment={
+                "AUTOE2E_MODEL_ROOT": MODEL_ROOT,
+                "PYTHONPATH": f"{MODEL_ROOT}/plugins/carla_driver",
+            },
             cameras=overrides,
             pinholes=pinholes,
         ),
@@ -172,6 +183,9 @@ def alpasim_preset(
     # to JSON but not to yaml.safe_dump, which looks the type up exactly.
     document["runtime"]["extra_cameras"] = json.loads(
         json.dumps(exact_extra_cameras(profile))
+    )
+    document["runtime"]["simulation_config"].update(
+        force_gt_duration_us=WARMUP_US, skip_driver_during_force_gt=True
     )
     service.write_text(
         f"# @package _global_\n"

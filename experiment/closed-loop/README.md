@@ -6,6 +6,22 @@ keeps the `rollout.asl`, videos and metrics of every run. The scripts are a
 staging ground for running the same loop on EKS later, so each step is a
 separate script with pinned inputs.
 
+## One command, without the HD map
+
+[`run_policy.sh`](./run_policy.sh) runs the [CARLA plugin](../../Model/plugins/carla_driver)'s
+policy in AlpaSim instead, over gRPC. It sets up what is missing (AlpaSim, the
+public nuPlan Epoch 5 checkpoint, the driver image) and needs no AlpaSim patch,
+but the model gets no HD map. The host requirements are those below, plus uv and
+`cargo`.
+
+```bash
+export HF_TOKEN=<token with access to the NuRec dataset>
+make alpasim MOCK=1   # plumbing only, no model
+make alpasim          # nuPlan Epoch 5
+```
+
+The rest of this page is the in-process plugin.
+
 ## What runs where
 
 AlpaSim is a set of gRPC services that the wizard starts with docker compose:
