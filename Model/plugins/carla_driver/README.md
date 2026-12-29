@@ -91,6 +91,8 @@ This is the gRPC path. The in-process plugin (`alpasim_autoe2e`, registered unde
 
 ## Running a scenario
 
+For a step-by-step guide, from setup to reading the result, see the ACS tutorial [Driving with an AlpaSim-Compatible Model (AutoE2E)](https://autowarefoundation.github.io/autoware_carla_scenario/latest/tutorial_autoe2e/). In short:
+
 The policy runs in the AutoE2E environment (Python 3.12) and the scenario runner in the ACS environment. They talk over gRPC.
 
 ```bash
