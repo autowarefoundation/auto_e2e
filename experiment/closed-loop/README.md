@@ -6,6 +6,11 @@ keeps the `rollout.asl`, videos and metrics of every run. The scripts are a
 staging ground for running the same loop on EKS later, so each step is a
 separate script with pinned inputs.
 
+To run the [CARLA plugin](../../Model/plugins/carla_driver)'s policy in AlpaSim
+instead, over gRPC, use `carla-driver-interface alpasim run`. It is one command and needs no
+AlpaSim patch, but the model gets no HD map:
+[tutorial](https://autowarefoundation.github.io/autoware_carla_scenario/latest/tutorial_autoe2e_alpasim/).
+
 ## What runs where
 
 AlpaSim is a set of gRPC services that the wizard starts with docker compose:
