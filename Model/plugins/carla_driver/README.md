@@ -43,7 +43,7 @@ ACS writes a map set per town under its `driver.map_dir`, converted from the tow
 | `map_context` `[1,14,450,300]` | The road lanelets as nuPlan's drivable-area roadblocks, their bounds and centrelines as the lane features, crosswalk lanelets as crosswalks, `stop_line` ways as stop lines, and the lanelets Autoware tags `turn_direction` as intersections. |
 | `route_mask` `[1,2,450,300]` | Channel 0: the lanelets under `SessionState.route_waypoints_in_rig`, with their same-carriageway neighbours, extended along a unique successor to the raster's 120 m and filled in behind the ego from its own travelled path. Channel 1: the route's last waypoint as the mission goal, which ACS rolls forward as the ego drives. |
 
-A scenario that sends no map, or one whose map cannot be read, leaves both zero with `map_valid = route_valid = False` — the camera-only track, which is what this driver did before.
+A policy given no `map_dir` (see [Running a scenario](#running-a-scenario)), a scenario that sends no map, or one whose map cannot be read, leaves both zero with `map_valid = route_valid = False` — the camera-only track, which is what this driver did before.
 
 **The map is read in its `local` frame.** An ACS Lanelet2 file states its geometry twice: as WGS84 on every node, and as `local_x` / `local_y` tags. Only the tags are the frame the ego poses and the route are in — [autoware_carla_scenario#285](https://github.com/autowarefoundation/autoware_carla_scenario/issues/285) — and the WGS84 is a placeholder. Only Autoware's parser reads them, so the file is loaded as `lanelet2.io.load(path, projector, parser="autoware_osm_handler")`, which needs [`simple-lanelet2`](https://github.com/hakuturu583/simple_lanelet2) ≥ 1.4 (a plain wheel; no ROS, no Boost). ACS depends on it already, so a run installed from [`experiment/closed-loop-carla`](../../../experiment/closed-loop-carla)'s lock has it pinned. Its routing graph then gives the topology.
 
@@ -98,17 +98,21 @@ The policy runs in the AutoE2E environment (Python 3.12) and the scenario runner
 pip install carla-driver-interface 'simple-lanelet2>=1.4'
 PYTHONPATH=Model/plugins/carla_driver carla-driver-interface serve \
     --policy acs_autoe2e.policy:AutoE2EPolicy \
-    --policy-arg checkpoint_path=/path/to/checkpoint.pt --port 50051
+    --policy-arg checkpoint_path=/path/to/checkpoint.pt \
+    --policy-arg map_dir=/tmp/acs_maps --port 50051
 
 # 2. The scenario, in the ACS environment
 cd experiment/closed-loop-carla && uv sync
 uv run scenario scenario=cut_in/left map=town10hd_opt \
-    driver=autoe2e_nuplan driver.address=localhost:50051
+    driver=autoe2e_nuplan driver.address=localhost:50051 \
+    driver.map_dir=/tmp/acs_maps
 ```
+
+`map_dir` is what gives the model the map and the route. ACS writes the map to its `driver.map_dir` and sends only its id, so the policy has to be told the same directory (or a copy of it, on another machine). The policy logs `HD map from ...` once it has read it. ACS writes it with roadgen, which `closed-loop-carla` installs. Leave both out to run camera-only.
 
 ### A batch on the cluster
 
-Many cases at once run as a Flyte `map_task`, one pod per chunk with a CARLA and a GPU of its own — see [`Platform/HowToUseFlyte.md`](../../../Platform/HowToUseFlyte.md#5-closed-loop-batches-in-carla) and [`Platform/pipelines/carla_scenario.py`](../../../Platform/pipelines/carla_scenario.py). The task starts the policy exactly as above, in the same container as the scenario runner.
+Many cases at once run as a Flyte `map_task`, one pod per chunk with a CARLA and a GPU of its own — see [`Platform/HowToUseFlyte.md`](../../../Platform/HowToUseFlyte.md#5-closed-loop-batches-in-carla) and [`Platform/pipelines/carla_scenario.py`](../../../Platform/pipelines/carla_scenario.py). The task starts the policy as above but without `map_dir`, so camera-only, in the same container as the scenario runner.
 
 Notes:
 

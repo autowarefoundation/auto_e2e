@@ -103,13 +103,21 @@ class AutoE2EPolicy(BaseDriver):
             themselves are taken from what the scenario declares.
         device: ``cuda`` when available, else ``cpu``.
         mock_speed_mps: speed of the ``MOCK`` plan.
+        map_dir: the scenario's ``driver.map_dir`` as this process sees it. ACS sends
+            only the id of its map, so a policy served in a process of its own needs
+            it to read the map; without it the model runs on its camera-only track.
     """
 
     name = "auto_e2e"
     frame_history_length = _FRAME_HISTORY
 
     def __init__(self, checkpoint_path: str = MOCK_CHECKPOINT, rig: str = "nuplan",
-                 device: str | None = None, mock_speed_mps: float = 5.0) -> None:
+                 device: str | None = None, mock_speed_mps: float = 5.0,
+                 map_dir: str | None = None) -> None:
+        # Left unset when not given: ACS lends its own directory to a policy it
+        # serves itself (``driver.policy``) that names none.
+        if map_dir is not None:
+            self.map_dir = str(Path(map_dir).expanduser())
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.dataset = dataset_profile(rig)
         self.model, config = load_model(str(checkpoint_path), len(self.dataset.cameras),
@@ -129,8 +137,8 @@ class AutoE2EPolicy(BaseDriver):
         self._builders: dict[str, ObservationBuilder] = {}
         # One map per town, read on the first drive that carries it.
         self._scene_maps = SceneMaps()
-        logger.info("AutoE2EPolicy: checkpoint %s, %s rig, device %s",
-                    checkpoint_path, self.dataset.name, self.device)
+        logger.info("AutoE2EPolicy: checkpoint %s, %s rig, device %s, map_dir %s",
+                    checkpoint_path, self.dataset.name, self.device, self.map_dir)
 
     # -- session ------------------------------------------------------------
 
