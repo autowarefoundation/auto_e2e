@@ -136,13 +136,17 @@ dependencies = [
 cosmos = [
     { name = "carla-canvas", extra = ["client"] },
 ]
+map = [
+    { name = "autoware-carla-scenario", extra = ["map"] },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "autoware-carla-scenario", specifier = ">=30.2.0" },
+    { name = "autoware-carla-scenario", extras = ["map"], marker = "extra == 'map'", specifier = ">=30.2.0" },
     { name = "carla-canvas", extras = ["client"], marker = "extra == 'cosmos'", specifier = ">=0.2" },
 ]
-provides-extras = ["cosmos"]
+provides-extras = ["map", "cosmos"]
 
 [[package]]
 name = "autoware-carla-scenario"
@@ -189,6 +193,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/4c/87/c14e7a377eee0b7d704740c2a3d3ea3d972dc6515063a3b15ce87741dea0/autoware_carla_scenario-30.9.36.tar.gz", hash = "sha256:df7f94442bced982b65c8e0b81aa8b256d07a8958ef5e4fd7a2d49392fc042ab", size = 3165727, upload-time = "2026-12-04T06:50:35.869Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ac/60/fb0d11c63726d63dab659c58c0574993a765fee6f624fbbdf29200b10d95/autoware_carla_scenario-30.9.36-py3-none-any.whl", hash = "sha256:198b5276273ede6d9b9f8456a351b306a1ddbabc96bc314636652cb441756970", size = 3619853, upload-time = "2026-12-04T06:50:32.365Z" },
+]
+
+[package.optional-dependencies]
+map = [
+    { name = "roadgen" },
 ]
 
 [[package]]
@@ -2373,6 +2382,17 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl", hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb", size = 310654, upload-time = "2026-04-12T08:24:02.83Z" },
+]
+
+[[package]]
+name = "roadgen"
+version = "0.68.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/68/864207381745888a2236bb42ab9e1aac9802cb2a79f1cd192137951e4951/roadgen-0.68.0.tar.gz", hash = "sha256:12c3b040e36736a07d1f424ed733d999f986de74188ac5b9d411861e8eef761d", size = 1571083, upload-time = "2026-12-28T08:16:59.067Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/9f/e13a37a525731a8ceae52c74c1a46f851d151b4a12164717844ee0557ae6/roadgen-0.68.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:30120d42cf7dbb95de93439d45bec9a829b1e6ccc7e61728b2d79e9a5c5f6eba", size = 7799529, upload-time = "2026-12-28T08:16:54.039Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/dd/5bbaae29600afcfa6718a4348b25f636124e3c7a72444acc444613556068/roadgen-0.68.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e6c381472d483bf198c98a26aedc10225a4d7f1101362eb3fd45e4dbe5710edd", size = 8439504, upload-time = "2026-12-28T08:16:55.834Z" },
+    { url = "https://files.pythonhosted.org/packages/32/e8/c8d72871e596f8b97843793591a3e1905d4cfa121213c96352dcb2f3a528/roadgen-0.68.0-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:192141ccccef81b4ddbdb9efbc5e369d8c5c7a513d0af3f101f982db4201e2af", size = 4947255, upload-time = "2026-12-28T08:16:57.613Z" },
 ]
 
 [[package]]
