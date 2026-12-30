@@ -129,24 +129,20 @@ name = "autoe2e-acs"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "autoware-carla-scenario" },
+    { name = "autoware-carla-scenario", extra = ["map"] },
 ]
 
 [package.optional-dependencies]
 cosmos = [
     { name = "carla-canvas", extra = ["client"] },
 ]
-map = [
-    { name = "autoware-carla-scenario", extra = ["map"] },
-]
 
 [package.metadata]
 requires-dist = [
-    { name = "autoware-carla-scenario", specifier = ">=30.2.0" },
-    { name = "autoware-carla-scenario", extras = ["map"], marker = "extra == 'map'", specifier = ">=30.2.0" },
+    { name = "autoware-carla-scenario", extras = ["map"], specifier = ">=30.2.0" },
     { name = "carla-canvas", extras = ["client"], marker = "extra == 'cosmos'", specifier = ">=0.2" },
 ]
-provides-extras = ["map", "cosmos"]
+provides-extras = ["cosmos"]
 
 [[package]]
 name = "autoware-carla-scenario"

@@ -102,13 +102,13 @@ PYTHONPATH=Model/plugins/carla_driver carla-driver-interface serve \
     --policy-arg map_dir=/tmp/acs_maps --port 50051
 
 # 2. The scenario, in the ACS environment
-cd experiment/closed-loop-carla && uv sync --extra map
-uv run --extra map scenario scenario=cut_in/left map=town10hd_opt \
+cd experiment/closed-loop-carla && uv sync
+uv run scenario scenario=cut_in/left map=town10hd_opt \
     driver=autoe2e_nuplan driver.address=localhost:50051 \
     driver.map_dir=/tmp/acs_maps
 ```
 
-`map_dir` is what gives the model the map and the route. ACS writes the map to its `driver.map_dir` and sends only its id, so the policy has to be told the same directory (or a copy of it, on another machine). The policy logs `HD map from ...` once it has read it. Writing the map takes the `map` extra (roadgen); without it the run stops with `converting the map to ['lanelet2'] needs roadgen`. Leave both `map_dir`s and the extra out to run camera-only.
+`map_dir` is what gives the model the map and the route. ACS writes the map to its `driver.map_dir` and sends only its id, so the policy has to be told the same directory (or a copy of it, on another machine). The policy logs `HD map from ...` once it has read it. ACS writes it with roadgen, which `closed-loop-carla` installs. Leave both out to run camera-only.
 
 ### A batch on the cluster
 
